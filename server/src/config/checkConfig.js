@@ -35,6 +35,7 @@ const safeConfiguration = {
   documentChunkOverlap: documentConfig.chunkOverlap,
   maxContextChunks: documentConfig.maxContextChunks,
   maxContextCharacters: documentConfig.maxContextCharacters,
+  maxContextTokens: documentConfig.maxContextTokens,
   maxConversationMessages: documentConfig.maxConversationMessages,
   maxDocumentsPerQuery: documentConfig.maxDocumentsPerQuery,
   minGroundingCoverage: documentConfig.minGroundingCoverage,

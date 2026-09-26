@@ -15,6 +15,8 @@
     "start": "npm run start --workspace=server",
     "lint": "eslint .",
     "test": "npm run test --workspace=server",
+    "evaluate:rag": "npm run evaluate:rag --workspace=server --",
+    "reindex": "npm run reindex --workspace=server --",
     "check": "npm run lint && npm run test && npm run build"
   },
   "devDependencies": {

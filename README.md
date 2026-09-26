@@ -80,12 +80,17 @@ The backend loads `server/.env`. Never commit this file. Copy
 | `RAG_HYBRID_ENABLED` | `true` | Add lightweight lexical candidates to vector search |
 | `RAG_CANDIDATE_K` | `8` | Candidate pool size before final context selection |
 | `RAG_LEXICAL_THRESHOLD` | `0.5` | Minimum score for a lexical-only candidate |
+| `RERANK_ENABLED` | `true` | Enable deterministic semantic/lexical reranking |
+| `RERANK_TOP_K` | `8` | Maximum merged candidates retained after reranking |
+| `RAG_FINAL_CONTEXT_TOP_K` | `4` | Maximum reranked chunks eligible for final context |
 | `DOCUMENT_MAX_FILE_SIZE_MB` | `5` | Maximum compressed upload size |
 | `DOCUMENT_CHUNK_SIZE` | `1800` | Target characters per chunk |
 | `DOCUMENT_CHUNK_OVERLAP` | `200` | Characters repeated between chunks |
 | `MAX_CONTEXT_CHUNKS` | `4` | Maximum chunks sent to the LLM |
 | `MAX_CONTEXT_CHARACTERS` | `6000` | Maximum retrieved context characters |
+| `RAG_MAX_CONTEXT_TOKENS` | `1500` | Approximate final context token budget |
 | `MAX_CONVERSATION_MESSAGES` | `6` | Recent user/assistant messages sent |
+| `RAG_MAX_HISTORY_MESSAGES` | `6` | Preferred bounded-history setting |
 | `MAX_DOCUMENTS_PER_QUERY` | `10` | Maximum documents searched per question |
 | `MIN_RELEVANCE_SCORE` | `0.3` | Minimum query-term coverage before an LLM call |
 | `MIN_GROUNDING_COVERAGE` | `0.55` | Minimum answer evidence coverage |
@@ -192,6 +197,35 @@ This command makes paid provider calls, prints case-level evidence and metrics,
 and removes its temporary Qdrant vectors when it finishes. Its legal,
 technical, and financial fixtures exist only in the evaluation script.
 
+Evaluate any supported local document using the real parser, embedding,
+Qdrant, hybrid retrieval, answer, and grounding services:
+
+```bash
+npm run evaluate:rag --workspace=server -- --file C:\path\to\document.pdf
+```
+
+## Reindex retained documents
+
+With the backend running, reindex every document still present in its ephemeral
+repository:
+
+```bash
+npm run reindex --workspace=server
+```
+
+Or select one or more document IDs:
+
+```bash
+npm run reindex --workspace=server -- --document-id <document-id>
+```
+
+Reindexing preserves document and chunk identities and uses deterministic
+Qdrant vector IDs, so repeated runs replace the same points instead of creating
+duplicates. Because original upload bytes are intentionally not retained, this
+command re-embeds the canonical extracted chunks. Full re-extraction after a
+parser change requires persistent encrypted original-file storage, which is not
+part of the current ephemeral architecture.
+
 ## Verify
 
 Run lint, all backend tests, and the production frontend build:
@@ -219,6 +253,9 @@ npm run build
   may not cover every section of a long document.
 - Image-only/scanned PDFs are detected and rejected clearly; OCR is not yet
   implemented.
+- Structure detection is deterministic and heuristic. It preserves pages and
+  discovers common headings, numbered clauses, lists, and table-like rows, but
+  complex PDF layouts and merged DOCX table cells may still lose relationships.
 - PDF pages are preserved when the parser provides page information. DOCX
   headings, lists, and tables depend on the fidelity of the current Mammoth
   text extraction and do not provide stable page numbers.

@@ -202,9 +202,15 @@ export const documentConfig = Object.freeze({
     6_000,
     { min: 500, max: 50_000 },
   ),
+  maxContextTokens: readInteger(
+    'RAG_MAX_CONTEXT_TOKENS',
+    process.env.RAG_MAX_CONTEXT_TOKENS,
+    1_500,
+    { min: 100, max: 20_000 },
+  ),
   maxConversationMessages: readInteger(
-    'MAX_CONVERSATION_MESSAGES',
-    process.env.MAX_CONVERSATION_MESSAGES,
+    'RAG_MAX_HISTORY_MESSAGES',
+    process.env.RAG_MAX_HISTORY_MESSAGES ?? process.env.MAX_CONVERSATION_MESSAGES,
     6,
     { min: 0, max: 20 },
   ),

@@ -54,7 +54,11 @@ test('returns a grounded answer with genuine source metadata and bounded history
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body, {
     success: true, answer: 'The notice period is thirty days.', grounded: true,
-    sources: [{ documentId: 'document-123', filename: 'employee-policy.pdf', chunkId: 'document-123:chunk:0', page: 4 }],
+    sources: [{
+      documentId: 'document-123', filename: 'employee-policy.pdf',
+      chunkId: 'document-123:chunk:0', page: 4, section: null,
+      excerpt: 'The notice period is thirty days for permanent employees.',
+    }],
   });
   assert.equal(capturedOptions.conversationHistory.length, 6);
   assert.equal(capturedOptions.chunks.length, 1);

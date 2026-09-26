@@ -21,6 +21,7 @@ export function buildLLMContext(
       documentConfig.maxContextChunks,
     ),
     maxCharacters = documentConfig.maxContextCharacters,
+    maxTokens = documentConfig.maxContextTokens,
   } = {},
 ) {
   if (!Array.isArray(retrievedChunks) || retrievedChunks.length === 0) {
@@ -38,9 +39,14 @@ export function buildLLMContext(
   const seenChunkIds = new Set();
   const selectedSignatures = [];
   let characterCount = 0;
+  let tokenCount = 0;
 
   for (const chunk of ranked) {
-    if (selected.length >= maxChunks || characterCount >= maxCharacters) break;
+    if (
+      selected.length >= maxChunks
+      || characterCount >= maxCharacters
+      || tokenCount >= maxTokens
+    ) break;
     if (
       !chunk
       || typeof chunk.chunkId !== 'string'
@@ -53,7 +59,10 @@ export function buildLLMContext(
     const signature = textSignature(chunk.text);
     if (!signature || isNearDuplicate(signature, selectedSignatures)) continue;
 
-    const remainingCharacters = maxCharacters - characterCount;
+    const remainingCharacters = Math.min(
+      maxCharacters - characterCount,
+      (maxTokens - tokenCount) * 4,
+    );
     const text = chunk.text.slice(0, remainingCharacters).trim();
     if (!text) continue;
 
@@ -61,6 +70,7 @@ export function buildLLMContext(
     seenChunkIds.add(chunk.chunkId);
     selectedSignatures.push(signature);
     characterCount += text.length;
+    tokenCount += Math.ceil(text.length / 4);
   }
 
   return selected;
