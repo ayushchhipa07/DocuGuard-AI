@@ -1,0 +1,230 @@
+# DocuGuard AI
+
+DocuGuard AI is a full-stack document question-answering foundation with a
+React workspace, an Express API, PDF/DOCX text extraction, hybrid retrieval,
+server-side OpenAI integration, and Qdrant vector storage.
+
+Document chunks are embedded once during ingestion and stored in Qdrant. Each
+question is embedded once and searched only against the selected document IDs;
+only relevant, threshold-qualified chunks are sent to the LLM.
+
+## Architecture
+
+```text
+Upload
+Browser -> React -> multipart/form-data -> upload middleware
+        -> document controller -> format parser -> text normalizer
+        -> deterministic chunker -> embedding service -> Qdrant vector store
+        -> ephemeral in-memory metadata/context repository
+
+Question
+Browser -> prompt + documentIds + bounded history -> AI controller
+        -> follow-up-aware retrieval query -> one query embedding
+        -> filtered Qdrant semantic candidates + local lexical candidates
+        -> deterministic reranker -> deduplicated, bounded context builder
+        -> strict relevance gate (no match = no LLM request)
+        -> context-limited OpenAI Responses request
+        -> grounded-answer validator -> answer + real sources
+```
+
+Uploaded files are processed in memory and are never written to a public or
+permanent filesystem location. Parsed document context expires from the
+backend's in-memory repository and is also removed when the UI resets it.
+
+## Requirements
+
+- Node.js 20.19.x, 22.13.x or later 22.x, or 24+
+- npm 10 or newer
+- Qdrant reachable from the backend (local server or Qdrant Cloud)
+
+## Install and run
+
+From the repository root:
+
+```bash
+npm install
+npm run dev
+```
+
+Or run the applications separately:
+
+```bash
+npm run dev:server
+npm run dev:client
+```
+
+- Frontend: http://localhost:5173
+- Backend: http://localhost:3000
+- Health endpoint: http://localhost:3000/api/health
+
+Vite proxies `/api` requests to Express in development. For a split-origin
+deployment, configure `VITE_API_BASE_URL` and add an explicit backend CORS
+allowlist as part of the deployment infrastructure.
+
+## Environment configuration
+
+The backend loads `server/.env`. Never commit this file. Copy
+`server/.env.example` and provide a server-side API key and an available model.
+
+| Variable | Development default | Purpose |
+| --- | ---: | --- |
+| `EMBEDDING_MODEL` | `text-embedding-3-small` | Server-side embedding model |
+| `EMBEDDING_BATCH_SIZE` | `128` | Maximum inputs in one embedding request |
+| `QDRANT_URL` | `http://localhost:6333` | Backend-only Qdrant endpoint |
+| `QDRANT_API_KEY` | blank | Optional local/cloud Qdrant credential |
+| `QDRANT_COLLECTION_NAME` | `docuguard_chunks` | Chunk vector collection |
+| `QDRANT_REQUEST_TIMEOUT_MS` | `10000` | Qdrant client request timeout |
+| `RAG_TOP_K` | `4` | Maximum semantic matches requested from Qdrant |
+| `RAG_SCORE_THRESHOLD` | `0.35` | Minimum cosine similarity accepted |
+| `RAG_DEBUG` | `false` | Safe retrieval diagnostics for development |
+| `RAG_HYBRID_ENABLED` | `true` | Add lightweight lexical candidates to vector search |
+| `RAG_CANDIDATE_K` | `8` | Candidate pool size before final context selection |
+| `RAG_LEXICAL_THRESHOLD` | `0.5` | Minimum score for a lexical-only candidate |
+| `DOCUMENT_MAX_FILE_SIZE_MB` | `5` | Maximum compressed upload size |
+| `DOCUMENT_CHUNK_SIZE` | `1800` | Target characters per chunk |
+| `DOCUMENT_CHUNK_OVERLAP` | `200` | Characters repeated between chunks |
+| `MAX_CONTEXT_CHUNKS` | `4` | Maximum chunks sent to the LLM |
+| `MAX_CONTEXT_CHARACTERS` | `6000` | Maximum retrieved context characters |
+| `MAX_CONVERSATION_MESSAGES` | `6` | Recent user/assistant messages sent |
+| `MAX_DOCUMENTS_PER_QUERY` | `10` | Maximum documents searched per question |
+| `MIN_RELEVANCE_SCORE` | `0.3` | Minimum query-term coverage before an LLM call |
+| `MIN_GROUNDING_COVERAGE` | `0.55` | Minimum answer evidence coverage |
+| `DOCUMENT_TTL_MINUTES` | `60` | Ephemeral document lifetime |
+| `MAX_STORED_DOCUMENTS` | `100` | Process-local document cap |
+| `MAX_EXTRACTED_CHARACTERS` | `1000000` | Normalized extraction safety cap |
+| `MAX_OUTPUT_TOKENS` | `350` | Maximum generated output tokens |
+| `AI_REQUEST_TIMEOUT_MS` | `30000` | Provider request timeout |
+| `AI_MAX_RETRIES` | `2` | SDK retry limit |
+
+Check loaded non-secret configuration without printing the API key:
+
+```bash
+npm run config:check --workspace=server
+```
+
+## API
+
+Upload one PDF or DOCX document (maximum 5 MB by default):
+
+```bash
+curl -X POST http://localhost:3000/api/documents/upload \
+  -F "file=@/path/to/employee-policy.pdf;type=application/pdf"
+```
+
+The response is sent only after every chunk has been embedded and indexed. It
+contains safe document metadata and a content-derived `documentId`; extracted
+text, chunks, embeddings, and credentials are not returned to the browser.
+
+```json
+{
+  "success": true,
+  "document": {
+    "documentId": "generated-id",
+    "filename": "employee-policy.pdf",
+    "size": 12345,
+    "format": "pdf",
+    "mimeType": "application/pdf",
+    "characterCount": 8500,
+    "pageCount": 4,
+    "chunkCount": 6,
+    "embeddingsReady": true,
+    "vectorsReady": true
+  }
+}
+```
+
+Ask a question using one or more document IDs:
+
+```bash
+curl -X POST http://localhost:3000/api/ai/chat \
+  -H "Content-Type: application/json" \
+  -d '{"prompt":"What is the notice period?","documentIds":["generated-id"],"history":[]}'
+```
+
+```json
+{
+  "success": true,
+  "answer": "The document states that the notice period is 30 days.",
+  "grounded": true,
+  "sources": [
+    {
+      "documentId": "generated-id",
+      "filename": "employee-policy.pdf",
+      "chunkId": "generated-id:chunk:2",
+      "page": 4
+    }
+  ]
+}
+```
+
+DOCX sources return `page: null` because Word files do not contain reliable
+fixed page numbers. The application never invents page references.
+
+When retrieval finds no sufficiently relevant content, the API does not call
+OpenAI and returns `grounded: false` with an empty `sources` array. Greetings
+also use a controlled local response. These application-level checks prevent
+general-knowledge and unrelated coding answers even if the model could answer
+them from pretraining.
+
+## RAG evaluation
+
+The evaluation layer in `server/src/services/ragEvaluationService.js` is kept
+separate from the request path. It generates document-specific cases from the
+provided chunks, executes caller-supplied production retrieval and answer
+functions, and reports Recall@1/3/5, MRR, answer accuracy, grounded-answer
+rate, abstention accuracy, false-answer rate, source accuracy, and failures.
+Metrics without meaningful ground truth are reported as `N/A`.
+
+Generated evaluation cases are test data only. They are never added to prompts,
+retrieval rules, or production keyword maps. The report-comparison helper marks
+metric regressions between two runs, with false-answer rate treated as a
+lower-is-better metric. Automated answer and grounding checks are useful
+heuristics, not proof of universal correctness.
+
+With configured OpenAI and Qdrant services, run the reproducible three-document
+smoke evaluation with:
+
+```bash
+npm run eval:rag:smoke --workspace=server
+```
+
+This command makes paid provider calls, prints case-level evidence and metrics,
+and removes its temporary Qdrant vectors when it finishes. Its legal,
+technical, and financial fixtures exist only in the evaluation script.
+
+## Verify
+
+Run lint, all backend tests, and the production frontend build:
+
+```bash
+npm run check
+```
+
+Individual commands:
+
+```bash
+npm run lint
+npm run test
+npm run build
+```
+
+## Current limitations
+
+- The document repository is process-local memory, so documents disappear on a
+  server restart and are not shared between multiple API instances.
+- Hybrid retrieval uses Qdrant dense-vector candidates and a lightweight
+  process-local lexical layer. The lexical index is not shared across backend
+  instances because document storage is currently process-local.
+- General whole-document summaries use only the configured context limit and
+  may not cover every section of a long document.
+- Image-only/scanned PDFs are detected and rejected clearly; OCR is not yet
+  implemented.
+- PDF pages are preserved when the parser provides page information. DOCX
+  headings, lists, and tables depend on the fidelity of the current Mammoth
+  text extraction and do not provide stable page numbers.
+- Evaluation questions are model-generated and can themselves be invalid. The
+  evaluator flags answerable negative cases and excludes them from safety
+  metrics, but a larger reviewed benchmark is still required for release
+  decisions.
+- Authentication, per-user authorization, distributed rate limiting, and
+  persistent document policies are required before public multi-user hosting.

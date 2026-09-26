@@ -1,0 +1,30 @@
+{
+  "name": "docuguard-ai-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/server.js",
+    "start": "node src/server.js",
+    "test": "node --test",
+    "config:check": "node src/config/checkConfig.js",
+    "eval:rag:smoke": "node scripts/runRagEvaluationSmoke.js",
+    "evaluate:rag": "node scripts/evaluateRag.js",
+    "reindex": "node scripts/reindexDocuments.js"
+  },
+  "dependencies": {
+    "@qdrant/js-client-rest": "^1.19.0",
+    "dotenv": "^18.0.3",
+    "express": "^5.2.1",
+    "mammoth": "^1.12.3",
+    "multer": "^2.4.0",
+    "openai": "^7.23.0",
+    "pdf-parse": "^2.4.5"
+  },
+  "engines": {
+    "node": "^20.19.0 || ^22.13.0 || >=24.0.0"
+  },
+  "devDependencies": {
+    "jszip": "^3.10.2"
+  }
+}

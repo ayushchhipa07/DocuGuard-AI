@@ -1,0 +1,241 @@
+import { fileURLToPath } from 'node:url';
+import { config as loadEnv } from 'dotenv';
+
+const envFilePath = fileURLToPath(new URL('../../.env', import.meta.url));
+
+// Existing process variables take precedence over values in server/.env.
+loadEnv({ path: envFilePath, quiet: true });
+
+function readPort(value) {
+  const port = Number(value || 3000);
+
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('PORT must be an integer between 1 and 65535.');
+  }
+
+  return port;
+}
+
+function readInteger(name, value, fallback, { min = 0, max = Infinity } = {}) {
+  const configuredValue = value === undefined || value === '' ? fallback : value;
+  const parsedValue = Number(configuredValue);
+
+  if (
+    !Number.isInteger(parsedValue) ||
+    parsedValue < min ||
+    parsedValue > max
+  ) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+
+  return parsedValue;
+}
+
+function readNumber(name, value, fallback, { min = 0, max = Infinity } = {}) {
+  const configuredValue = value === undefined || value === '' ? fallback : value;
+  const parsedValue = Number(configuredValue);
+
+  if (!Number.isFinite(parsedValue) || parsedValue < min || parsedValue > max) {
+    throw new Error(`${name} must be a number between ${min} and ${max}.`);
+  }
+
+  return parsedValue;
+}
+
+function readBoolean(name, value, fallback = false) {
+  if (value === undefined || value === '') return fallback;
+  if (String(value).toLowerCase() === 'true') return true;
+  if (String(value).toLowerCase() === 'false') return false;
+  throw new Error(`${name} must be either true or false.`);
+}
+
+export function isApiKeyConfigured(value) {
+  if (typeof value !== 'string' || value.trim() === '') {
+    return false;
+  }
+
+  const normalizedValue = value.trim().toLowerCase();
+  const placeholderValues = new Set([
+    'your_api_key_here',
+    'replace_me',
+    'placeholder',
+  ]);
+
+  return !placeholderValues.has(normalizedValue);
+}
+
+export const serverConfig = Object.freeze({
+  nodeEnv: process.env.NODE_ENV || 'development',
+  host: process.env.HOST || '0.0.0.0',
+  port: readPort(process.env.PORT),
+});
+
+export const aiConfig = Object.freeze({
+  provider: process.env.AI_PROVIDER || 'not-configured',
+  model: process.env.AI_MODEL || 'not-configured',
+  apiKeyConfigured: isApiKeyConfigured(process.env.OPENAI_API_KEY),
+  maxOutputTokens: readInteger(
+    'MAX_OUTPUT_TOKENS',
+    process.env.MAX_OUTPUT_TOKENS,
+    350,
+    { min: 50, max: 2_000 },
+  ),
+  requestTimeoutMs: readInteger(
+    'AI_REQUEST_TIMEOUT_MS',
+    process.env.AI_REQUEST_TIMEOUT_MS,
+    30_000,
+    { min: 1_000, max: 120_000 },
+  ),
+  maxRetries: readInteger(
+    'AI_MAX_RETRIES',
+    process.env.AI_MAX_RETRIES,
+    2,
+    { min: 0, max: 5 },
+  ),
+});
+
+export const embeddingConfig = Object.freeze({
+  model: process.env.EMBEDDING_MODEL || 'not-configured',
+  batchSize: readInteger(
+    'EMBEDDING_BATCH_SIZE',
+    process.env.EMBEDDING_BATCH_SIZE,
+    128,
+    { min: 1, max: 2_048 },
+  ),
+});
+
+export const vectorStoreConfig = Object.freeze({
+  url: process.env.QDRANT_URL || 'not-configured',
+  apiKeyConfigured: isApiKeyConfigured(process.env.QDRANT_API_KEY),
+  collectionName: process.env.QDRANT_COLLECTION_NAME || 'not-configured',
+  requestTimeoutMs: readInteger(
+    'QDRANT_REQUEST_TIMEOUT_MS',
+    process.env.QDRANT_REQUEST_TIMEOUT_MS,
+    10_000,
+    { min: 1_000, max: 120_000 },
+  ),
+});
+
+export const ragConfig = Object.freeze({
+  topK: readInteger('RAG_TOP_K', process.env.RAG_TOP_K, 4, {
+    min: 1,
+    max: 20,
+  }),
+  scoreThreshold: readNumber(
+    'RAG_SCORE_THRESHOLD',
+    process.env.RAG_SCORE_THRESHOLD,
+    0.35,
+    { min: -1, max: 1 },
+  ),
+  debug: readBoolean('RAG_DEBUG', process.env.RAG_DEBUG, false),
+  hybridEnabled: readBoolean(
+    'RAG_HYBRID_ENABLED',
+    process.env.RAG_HYBRID_ENABLED,
+    true,
+  ),
+  candidateK: readInteger('RAG_CANDIDATE_K', process.env.RAG_CANDIDATE_K, 8, {
+    min: 1,
+    max: 40,
+  }),
+  lexicalThreshold: readNumber(
+    'RAG_LEXICAL_THRESHOLD',
+    process.env.RAG_LEXICAL_THRESHOLD,
+    0.5,
+    { min: 0, max: 1 },
+  ),
+  rerankEnabled: readBoolean(
+    'RERANK_ENABLED',
+    process.env.RERANK_ENABLED,
+    true,
+  ),
+  rerankTopK: readInteger(
+    'RERANK_TOP_K',
+    process.env.RERANK_TOP_K,
+    8,
+    { min: 1, max: 40 },
+  ),
+  finalContextTopK: readInteger(
+    'RAG_FINAL_CONTEXT_TOP_K',
+    process.env.RAG_FINAL_CONTEXT_TOP_K,
+    4,
+    { min: 1, max: 12 },
+  ),
+});
+
+const chunkSize = readInteger(
+  'DOCUMENT_CHUNK_SIZE',
+  process.env.DOCUMENT_CHUNK_SIZE,
+  1_800,
+  { min: 300, max: 20_000 },
+);
+const chunkOverlap = readInteger(
+  'DOCUMENT_CHUNK_OVERLAP',
+  process.env.DOCUMENT_CHUNK_OVERLAP,
+  200,
+  { min: 0, max: 5_000 },
+);
+
+if (chunkOverlap >= chunkSize) {
+  throw new Error(
+    'DOCUMENT_CHUNK_OVERLAP must be smaller than DOCUMENT_CHUNK_SIZE.',
+  );
+}
+
+export const documentConfig = Object.freeze({
+  maxFileSizeMb: readInteger(
+    'DOCUMENT_MAX_FILE_SIZE_MB',
+    process.env.DOCUMENT_MAX_FILE_SIZE_MB,
+    5,
+    { min: 1, max: 25 },
+  ),
+  chunkSize,
+  chunkOverlap,
+  maxContextChunks: readInteger(
+    'MAX_CONTEXT_CHUNKS',
+    process.env.MAX_CONTEXT_CHUNKS,
+    4,
+    { min: 1, max: 12 },
+  ),
+  maxContextCharacters: readInteger(
+    'MAX_CONTEXT_CHARACTERS',
+    process.env.MAX_CONTEXT_CHARACTERS,
+    6_000,
+    { min: 500, max: 50_000 },
+  ),
+  maxConversationMessages: readInteger(
+    'MAX_CONVERSATION_MESSAGES',
+    process.env.MAX_CONVERSATION_MESSAGES,
+    6,
+    { min: 0, max: 20 },
+  ),
+  maxDocumentsPerQuery: readInteger(
+    'MAX_DOCUMENTS_PER_QUERY',
+    process.env.MAX_DOCUMENTS_PER_QUERY,
+    10,
+    { min: 1, max: 25 },
+  ),
+  minGroundingCoverage: readNumber(
+    'MIN_GROUNDING_COVERAGE',
+    process.env.MIN_GROUNDING_COVERAGE,
+    0.55,
+    { min: 0.1, max: 1 },
+  ),
+  documentTtlMinutes: readInteger(
+    'DOCUMENT_TTL_MINUTES',
+    process.env.DOCUMENT_TTL_MINUTES,
+    60,
+    { min: 5, max: 1_440 },
+  ),
+  maxStoredDocuments: readInteger(
+    'MAX_STORED_DOCUMENTS',
+    process.env.MAX_STORED_DOCUMENTS,
+    100,
+    { min: 1, max: 10_000 },
+  ),
+  maxExtractedCharacters: readInteger(
+    'MAX_EXTRACTED_CHARACTERS',
+    process.env.MAX_EXTRACTED_CHARACTERS,
+    1_000_000,
+    { min: 10_000, max: 10_000_000 },
+  ),
+});

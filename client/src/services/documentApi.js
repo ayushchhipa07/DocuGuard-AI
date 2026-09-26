@@ -1,0 +1,57 @@
+import { API_BASE_URL, ApiError, apiRequest } from './apiClient.js';
+
+export const MAX_DOCUMENT_SIZE_BYTES = 5 * 1024 * 1024;
+
+export function uploadDocument(file, { signal, onUploadComplete } = {}) {
+  return new Promise((resolve, reject) => {
+    const formData = new FormData();
+    const request = new XMLHttpRequest();
+    formData.append('file', file);
+    request.open('POST', `${API_BASE_URL}/api/documents/upload`);
+    request.responseType = 'json';
+    request.upload.addEventListener('load', () => onUploadComplete?.());
+    request.addEventListener('load', () => {
+      const data = request.response;
+
+      if (request.status >= 200 && request.status < 300 && data?.document) {
+        resolve(data.document);
+        return;
+      }
+
+      reject(
+        new ApiError(
+          data?.message || 'The document could not be processed.',
+          request.status,
+          data?.code,
+        ),
+      );
+    });
+    request.addEventListener('error', () => {
+      reject(new ApiError('Cannot reach the server. Make sure the backend is running.', 0));
+    });
+    request.addEventListener('abort', () => {
+      reject(new DOMException('The upload was cancelled.', 'AbortError'));
+    });
+
+    if (signal) {
+      if (signal.aborted) {
+        request.abort();
+        return;
+      }
+
+      signal.addEventListener('abort', () => request.abort(), { once: true });
+    }
+
+    request.send(formData);
+  });
+}
+
+export async function deleteDocument(documentId) {
+  if (!documentId) {
+    return;
+  }
+
+  await apiRequest(`/api/documents/${encodeURIComponent(documentId)}`, {
+    method: 'DELETE',
+  });
+}

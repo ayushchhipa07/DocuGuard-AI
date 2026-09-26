@@ -1,0 +1,47 @@
+import {
+  aiConfig,
+  documentConfig,
+  embeddingConfig,
+  ragConfig,
+  vectorStoreConfig,
+  serverConfig,
+} from './env.js';
+
+const safeConfiguration = {
+  environment: serverConfig.nodeEnv,
+  host: serverConfig.host,
+  port: serverConfig.port,
+  aiProvider: aiConfig.provider,
+  aiModel: aiConfig.model,
+  embeddingModel: embeddingConfig.model,
+  embeddingBatchSize: embeddingConfig.batchSize,
+  qdrantUrlConfigured: vectorStoreConfig.url !== 'not-configured',
+  qdrantApiKeyConfigured: vectorStoreConfig.apiKeyConfigured,
+  qdrantCollectionName: vectorStoreConfig.collectionName,
+  qdrantRequestTimeoutMs: vectorStoreConfig.requestTimeoutMs,
+  ragTopK: ragConfig.topK,
+  ragScoreThreshold: ragConfig.scoreThreshold,
+  ragDebug: ragConfig.debug,
+  ragHybridEnabled: ragConfig.hybridEnabled,
+  ragCandidateK: ragConfig.candidateK,
+  ragLexicalThreshold: ragConfig.lexicalThreshold,
+  rerankEnabled: ragConfig.rerankEnabled,
+  rerankTopK: ragConfig.rerankTopK,
+  ragFinalContextTopK: ragConfig.finalContextTopK,
+  apiKeyConfigured: aiConfig.apiKeyConfigured,
+  maxOutputTokens: aiConfig.maxOutputTokens,
+  aiRequestTimeoutMs: aiConfig.requestTimeoutMs,
+  documentChunkSize: documentConfig.chunkSize,
+  documentChunkOverlap: documentConfig.chunkOverlap,
+  maxContextChunks: documentConfig.maxContextChunks,
+  maxContextCharacters: documentConfig.maxContextCharacters,
+  maxConversationMessages: documentConfig.maxConversationMessages,
+  maxDocumentsPerQuery: documentConfig.maxDocumentsPerQuery,
+  minGroundingCoverage: documentConfig.minGroundingCoverage,
+  documentTtlMinutes: documentConfig.documentTtlMinutes,
+  maxStoredDocuments: documentConfig.maxStoredDocuments,
+  maxExtractedCharacters: documentConfig.maxExtractedCharacters,
+};
+
+console.log('Safe server configuration check:');
+console.log(JSON.stringify(safeConfiguration, null, 2));
