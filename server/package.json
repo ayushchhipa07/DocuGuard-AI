@@ -10,6 +10,12 @@
     "config:check": "node src/config/checkConfig.js",
     "eval:rag:smoke": "node scripts/runRagEvaluationSmoke.js",
     "evaluate:rag": "node scripts/evaluateRag.js",
+    "evaluate:rag:generate": "node scripts/evaluateRag.js --mode generate",
+    "evaluate:rag:baseline": "node scripts/evaluateRag.js --mode baseline",
+    "evaluate:rag:reranked": "node scripts/evaluateRag.js --mode reranked",
+    "evaluate:rag:compare": "node scripts/evaluateRag.js --mode compare",
+    "evaluate:rag:list": "node scripts/evaluateRag.js --mode list",
+    "evaluate:rag:show": "node scripts/evaluateRag.js --mode show",
     "reindex": "node scripts/reindexDocuments.js"
   },
   "dependencies": {

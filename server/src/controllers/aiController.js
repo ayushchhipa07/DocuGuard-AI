@@ -1,7 +1,9 @@
 import * as defaultAiService from '../services/aiService.js';
 import { documentConfig, ragConfig } from '../config/env.js';
 import { getDocuments as getStoredDocuments } from '../services/documentRepository.js';
-import { buildLLMContext } from '../services/contextBuilder.js';
+import { buildLLMContext, buildLLMContextWithDiagnostics } from '../services/contextBuilder.js';
+import { assessEvidenceSufficiency, mapAnswerClaimsToSources, validateAnswerValues } from '../services/answerValidationService.js';
+import { createRagTrace } from '../services/ragTraceService.js';
 import {
   EMBEDDING_ERROR_CODES,
   EmbeddingServiceError,
@@ -9,6 +11,7 @@ import {
 } from '../services/embeddingService.js';
 import {
   NOT_FOUND_ANSWER,
+  GREETING_ANSWER,
   assessGrounding,
 } from '../services/groundingService.js';
 import {
@@ -166,30 +169,33 @@ function normalizeDocumentIds(body) {
   return [...new Set(ids.map((documentId) => documentId.trim()))];
 }
 
-function buildSources(chunks, documents) {
+function buildSources(answer, chunks, documents) {
   const documentsById = new Map(
     documents.map((document) => [document.documentId, document]),
   );
   const uniqueSources = new Map();
+  const mapping = mapAnswerClaimsToSources(answer, chunks);
 
-  for (const chunk of chunks) {
+  for (const chunk of mapping.supportingChunks) {
     const document = documentsById.get(chunk.documentId);
     const source = {
       documentId: chunk.documentId,
       filename: document?.filename || 'Uploaded document',
       chunkId: chunk.chunkId,
       page: chunk.source?.page ?? null,
-      section: chunk.section || chunk.heading || null,
+      heading: chunk.heading || null,
+      section: chunk.section || null,
+      subsection: chunk.subsection || null,
       excerpt: chunk.text.slice(0, 320),
     };
     // Several retrieved chunks can belong to the same visible source. DOCX
     // chunks have no page number, so show the document once. PDF chunks are
     // grouped by page so genuinely different page references remain visible.
-    const key = `${source.documentId}:${source.page ?? 'document'}:${source.section ?? ''}`;
+    const key = `${source.documentId}:${source.chunkId}`;
     uniqueSources.set(key, source);
   }
 
-  return [...uniqueSources.values()];
+  return { sources: [...uniqueSources.values()], mapping };
 }
 
 function beginEventStream(response) {
@@ -250,6 +256,7 @@ async function retrieveSemanticContext(
   documents,
   conversationHistory,
   {
+  analyzeQuestion,
   embedQuery,
   searchChunks,
   retrieveLexical,
@@ -258,37 +265,82 @@ async function retrieveSemanticContext(
   logger,
   },
 ) {
-  const retrievalQuery = buildRetrievalQuery(prompt, conversationHistory);
+  const documentSamples = documents.map((document) => ({
+    documentId: document.documentId,
+    filename: document.filename,
+    sample: (document.chunks || []).slice(0, 2).map((chunk) => chunk.text).join('\n').slice(0, 1_200),
+  }));
+  const questionAnalysis = analyzeQuestion
+    ? await analyzeQuestion(prompt, { conversationHistory, documentSamples })
+    : { intent: 'search', standaloneQuestion: buildRetrievalQuery(prompt, conversationHistory), searchTerms: [] };
+  const retrievalQuery = [questionAnalysis.standaloneQuestion, ...(questionAnalysis.searchTerms || [])]
+    .filter(Boolean).join(' ');
+  if (questionAnalysis.intent === 'greeting') {
+    return { chunks: [], results: [], trace: null, intent: 'greeting' };
+  }
+  if (questionAnalysis.intent === 'overview') {
+    const overviewResults = retrieveLexical(questionAnalysis, documents, {
+      maxChunks: Math.min(ragConfig.rerankTopK, documentConfig.maxContextChunks),
+      maxCharacters: documentConfig.maxContextCharacters,
+    });
+    const contextResult = buildContext === buildLLMContext
+      ? buildLLMContextWithDiagnostics(overviewResults)
+      : { chunks: buildContext(overviewResults), diagnostics: null };
+    return { chunks: contextResult.chunks, results: overviewResults,
+      trace: createRagTrace({ query: retrievalQuery, retrievedCandidates: overviewResults,
+        rerankedCandidates: overviewResults, selectedContext: contextResult.chunks,
+        contextDiagnostics: contextResult.diagnostics || {}, promptMetadata: { intent: 'overview' } }),
+      intent: 'overview' };
+  }
   const queryVector = await embedQuery(retrievalQuery);
   const semanticChunks = await searchChunks({
     queryVector,
     documentIds,
-    topK: ragConfig.candidateK,
+    topK: ragConfig.semanticTopK,
     scoreThreshold: ragConfig.scoreThreshold,
   });
   const filenames = new Map(
     documents.map((document) => [document.documentId, document.filename]),
   );
-  const lexicalChunks = ragConfig.hybridEnabled
-    ? retrieveLexical(
-      { intent: 'search', standaloneQuestion: retrievalQuery, searchTerms: [] },
-      documents,
-      {
-        maxChunks: ragConfig.candidateK,
-        maxCharacters: documentConfig.maxContextCharacters * 2,
-      },
-    ).map((chunk) => ({
-      ...chunk,
-      filename: filenames.get(chunk.documentId) || 'Uploaded document',
-    }))
-    : [];
-  const results = rerankCandidates({
+  let lexicalChunks = [];
+  if (ragConfig.hybridEnabled) {
+    try {
+      lexicalChunks = retrieveLexical(
+        questionAnalysis,
+        documents,
+        {
+          maxChunks: ragConfig.lexicalTopK,
+          maxCharacters: documentConfig.maxContextCharacters * 2,
+        },
+      ).map((chunk) => ({
+        ...chunk,
+        filename: filenames.get(chunk.documentId) || 'Uploaded document',
+      }));
+    } catch (error) {
+      logger.warn('Lexical retrieval unavailable; continuing with semantic results', {
+        errorName: error?.name || 'Error',
+      });
+    }
+  }
+  const rerankInput = {
+    query: retrievalQuery,
     semanticChunks,
     lexicalChunks,
-    limit: ragConfig.rerankTopK,
-    enabled: ragConfig.rerankEnabled,
-  });
-  const chunks = buildContext(results);
+    limit: Math.min(ragConfig.rerankTopK, ragConfig.hybridFinalTopK),
+    semanticWeight: ragConfig.semanticWeight,
+    lexicalWeight: ragConfig.lexicalWeight,
+  };
+  const candidates = rerankCandidates({ ...rerankInput, enabled: false });
+  const results = rerankCandidates({ ...rerankInput, enabled: ragConfig.rerankEnabled });
+  const contextResult = buildContext === buildLLMContext
+    ? buildLLMContextWithDiagnostics(results)
+    : { chunks: buildContext(results), diagnostics: null };
+  const chunks = contextResult.chunks;
+  const trace = createRagTrace({ query: retrievalQuery,
+    retrievedCandidates: candidates, rerankedCandidates: results, selectedContext: chunks,
+    contextDiagnostics: contextResult.diagnostics || {},
+    promptMetadata: { conversationMessageCount: conversationHistory.length } });
+  trace.answerability = assessEvidenceSufficiency(retrievalQuery, chunks);
 
   if (ragConfig.debug) {
     logger.debug('Semantic retrieval completed', {
@@ -296,11 +348,15 @@ async function retrieveSemanticContext(
       topK: ragConfig.topK,
       resultCount: results.length,
       documentIds,
-      scores: results.map((result) => result.score),
+      scores: results.map((result) => ({
+        semantic: result.semanticScore,
+        lexical: result.lexicalScore,
+        hybrid: result.hybridScore,
+      })),
     });
   }
 
-  return { chunks, results };
+  return { chunks, results, trace, intent: questionAnalysis.intent };
 }
 
 export function createChatController({
@@ -367,13 +423,15 @@ export function createChatController({
     }
 
     try {
-      const { chunks } = await retrieveSemanticContext(
+      const { chunks, trace, intent } = await retrieveSemanticContext(
         prompt.trim(),
         documentIds,
         documents,
         conversationHistory,
-        { embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
+        { analyzeQuestion: aiService.analyzeQuestion?.bind(aiService), embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
       );
+
+      if (intent === 'greeting') return documentAnswer(response, GREETING_ANSWER, true, []);
 
       if (chunks.length === 0) {
         return documentAnswer(response, NOT_FOUND_ANSWER, false, [], []);
@@ -384,16 +442,23 @@ export function createChatController({
         conversationHistory,
       });
       const grounding = assessAnswer(result.answer, chunks);
+      const valueValidation = validateAnswerValues(result.answer, chunks);
 
-      if (!grounding.grounded) {
+      if (!grounding.grounded || !valueValidation.valid) {
         return documentAnswer(response, NOT_FOUND_ANSWER);
       }
+
+      const sourceResult = buildSources(result.answer, chunks, documents);
+      if (ragConfig.debug) logger.debug('RAG answer trace', {
+        ...trace, generatedAnswer: result.answer, returnedSources: sourceResult.sources,
+        validation: { grounding, values: valueValidation, citationComplete: sourceResult.mapping.complete },
+      });
 
       return documentAnswer(
         response,
         result.answer,
         true,
-        buildSources(chunks, documents),
+        sourceResult.sources,
       );
     } catch (error) {
       const mappedError = mapRetrievalError(error) || mapServiceError(error);
@@ -485,15 +550,19 @@ export function createStreamChatController({
     });
 
     try {
-      const { chunks } = await retrieveSemanticContext(
+      const { chunks, trace, intent } = await retrieveSemanticContext(
         prompt.trim(),
         documentIds,
         documents,
         conversationHistory,
-        { embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
+        { analyzeQuestion: aiService.analyzeQuestion?.bind(aiService), embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
       );
 
       if (abortController.signal.aborted) return undefined;
+
+      if (intent === 'greeting') {
+        beginEventStream(response); endControlledStream(response, GREETING_ANSWER); return undefined;
+      }
 
       if (chunks.length === 0) {
         beginEventStream(response);
@@ -516,17 +585,23 @@ export function createStreamChatController({
       if (abortController.signal.aborted) return undefined;
 
       const grounding = assessAnswer(answer, chunks);
+      const valueValidation = validateAnswerValues(answer, chunks);
 
-      if (!answer.trim() || !grounding.grounded) {
+      if (!answer.trim() || !grounding.grounded || !valueValidation.valid) {
         // Replace streamed draft text when the final grounding check cannot
         // verify it. This keeps the completed answer document-only.
         writeStreamEvent(response, { type: 'replace', content: NOT_FOUND_ANSWER });
         writeStreamEvent(response, { type: 'done', grounded: false, sources: [] });
       } else {
+        const sourceResult = buildSources(answer, chunks, documents);
+        if (ragConfig.debug) logger.debug('RAG streaming answer trace', {
+          ...trace, generatedAnswer: answer, returnedSources: sourceResult.sources,
+          validation: { grounding, values: valueValidation, citationComplete: sourceResult.mapping.complete },
+        });
         writeStreamEvent(response, {
           type: 'done',
           grounded: true,
-          sources: buildSources(chunks, documents),
+          sources: sourceResult.sources,
         });
       }
 

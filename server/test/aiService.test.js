@@ -98,7 +98,9 @@ test('sends only selected chunks, bounded output, and stateless settings', async
   assert.match(capturedRequest.instructions, /untrusted data/i);
   assert.equal(capturedRequest.input.length, 1);
   assert.match(capturedRequest.input[0].content, /twelve casual leave days/);
-  assert.match(capturedRequest.input[0].content, /page=4/);
+  assert.match(capturedRequest.input[0].content, /Page: 4/);
+  assert.match(capturedRequest.input[0].content, /\[Source 1\]/);
+  assert.match(capturedRequest.input[0].content, /Chunk ID:/);
   assert.match(capturedRequest.input[0].content, /How many casual leaves/);
   assert.deepEqual(result, {
     answer: 'Employees receive twelve casual leave days.',

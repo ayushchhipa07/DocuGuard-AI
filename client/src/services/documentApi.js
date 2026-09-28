@@ -55,3 +55,10 @@ export async function deleteDocument(documentId) {
     method: 'DELETE',
   });
 }
+
+export async function generateDocumentInsights(documentId, { signal } = {}) {
+  const data = await apiRequest(`/api/documents/${encodeURIComponent(documentId)}/insights`, {
+    method: 'POST', signal,
+  });
+  return data.insights;
+}

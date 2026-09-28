@@ -80,8 +80,18 @@ The backend loads `server/.env`. Never commit this file. Copy
 | `RAG_HYBRID_ENABLED` | `true` | Add lightweight lexical candidates to vector search |
 | `RAG_CANDIDATE_K` | `8` | Candidate pool size before final context selection |
 | `RAG_LEXICAL_THRESHOLD` | `0.5` | Minimum score for a lexical-only candidate |
+| `HYBRID_SEARCH_ENABLED` | `true` | Preferred switch for semantic + lexical retrieval |
+| `HYBRID_SEMANTIC_WEIGHT` | `0.7` | Weight applied to normalized semantic scores |
+| `HYBRID_LEXICAL_WEIGHT` | `0.3` | Weight applied to normalized lexical scores |
+| `HYBRID_SEMANTIC_TOP_K` | `8` | Semantic candidate limit |
+| `HYBRID_LEXICAL_TOP_K` | `8` | Lexical candidate limit |
+| `HYBRID_FINAL_TOP_K` | `8` | Merged candidate limit before context selection |
 | `RERANK_ENABLED` | `true` | Enable deterministic semantic/lexical reranking |
 | `RERANK_TOP_K` | `8` | Maximum merged candidates retained after reranking |
+| `RERANK_HYBRID_WEIGHT` | `0.7` | Weight for the normalized hybrid retrieval score |
+| `RERANK_COVERAGE_WEIGHT` | `0.15` | Weight for unique query-term coverage |
+| `RERANK_EXACT_WEIGHT` | `0.1` | Weight for query-derived exact values and phrases |
+| `RERANK_METADATA_WEIGHT` | `0.05` | Weight for heading/section query coverage |
 | `RAG_FINAL_CONTEXT_TOP_K` | `4` | Maximum reranked chunks eligible for final context |
 | `DOCUMENT_MAX_FILE_SIZE_MB` | `5` | Maximum compressed upload size |
 | `DOCUMENT_CHUNK_SIZE` | `1800` | Target characters per chunk |
@@ -165,6 +175,38 @@ curl -X POST http://localhost:3000/api/ai/chat \
 DOCX sources return `page: null` because Word files do not contain reliable
 fixed page numbers. The application never invents page references.
 
+Hybrid scores are calculated after independently normalizing semantic and
+lexical candidate scores:
+
+```text
+hybridScore =
+  HYBRID_SEMANTIC_WEIGHT * normalizedSemanticScore
+  + HYBRID_LEXICAL_WEIGHT * normalizedLexicalScore
+```
+
+The lightweight lexical layer searches the already retained document chunks.
+It combines normalized term coverage with generic boosts for quoted phrases,
+amounts, dates, dotted clause/version numbers, and alphanumeric identifiers.
+It contains no maintained domain-keyword dictionary. If lexical retrieval is
+unavailable, semantic results continue to work; semantic provider failures are
+returned through the existing controlled retrieval errors.
+
+The deterministic reranker does not search documents or call an LLM. It only
+orders authorized hybrid candidates using this formula:
+
+```text
+rerankScore =
+  RERANK_HYBRID_WEIGHT * hybridScore
+  + RERANK_COVERAGE_WEIGHT * uniqueQueryCoverage
+  + RERANK_EXACT_WEIGHT * exactPhraseOrValueCoverage
+  + RERANK_METADATA_WEIGHT * headingAndSectionCoverage
+```
+
+Coverage is set-based, so repeating one keyword cannot accumulate extra score.
+Equal scores use explicit chunk/document identity tie-breakers for deterministic
+ordering. Candidate retrieval and reranked metrics are reported separately by
+the evaluation service.
+
 When retrieval finds no sufficiently relevant content, the API does not call
 OpenAI and returns `grounded: false` with an empty `sources` array. Greetings
 also use a controlled local response. These application-level checks prevent
@@ -203,6 +245,34 @@ Qdrant, hybrid retrieval, answer, and grounding services:
 ```bash
 npm run evaluate:rag --workspace=server -- --file C:\path\to\document.pdf
 ```
+
+### RAG Evaluation V2
+
+Evaluation V2 generates evidence-first, document-agnostic cases from the actual
+chunks, saves them with a content hash, and reuses exactly the same cases for
+baseline and reranked runs. Generated JSON is intentionally human-reviewable.
+
+```powershell
+npm run evaluate:rag:generate -- --file C:\path\to\document.pdf
+npm run evaluate:rag:list
+npm run evaluate:rag:show -- --dataset <dataset-id>
+npm run evaluate:rag:baseline -- --dataset <dataset-id>
+npm run evaluate:rag:reranked -- --dataset <dataset-id>
+npm run evaluate:rag:compare -- --dataset <dataset-id>
+```
+
+`RAG_EVAL_CASES_PER_DOCUMENT` controls the requested maximum. Small documents
+may produce fewer valid cases. `RAG_EVAL_MAX_RECALL_DROP` controls the optional
+Recall regression tolerance. A dataset is rejected as stale when its document
+content hash no longer matches. Metrics describe only the saved evaluation
+dataset and document version; they are not a claim of universal accuracy.
+
+Datasets are stored under `server/evaluation/datasets`. They contain an
+evaluation-only snapshot of the exact extracted chunks so a dataset can be
+replayed by ID without retaining the original upload. Versioned baseline,
+current, and comparison reports are stored under
+`server/evaluation/reports/<dataset-id>`. These local artifacts are ignored by
+Git. Files are created exclusively and are never silently overwritten.
 
 ## Reindex retained documents
 

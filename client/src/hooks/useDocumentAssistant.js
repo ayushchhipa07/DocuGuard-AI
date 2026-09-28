@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { streamDocumentQuestion } from '../services/aiApi.js';
-import { deleteDocument, uploadDocument } from '../services/documentApi.js';
+import { deleteDocument, generateDocumentInsights, uploadDocument } from '../services/documentApi.js';
 import { getApiHealth } from '../services/healthApi.js';
 import {
   getFileExtension,
@@ -11,6 +11,14 @@ import { updateMessage } from '../utils/chatMessages.js';
 
 const MAX_CONVERSATION_MESSAGES = 6;
 const MAX_WORKSPACE_DOCUMENTS = 10;
+const WORKSPACE_STORAGE_KEY = 'docuguard.workspace.documents.v1';
+
+function loadStoredDocuments() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY) || '[]');
+    return Array.isArray(stored) ? stored.map((document) => ({ ...document, status: 'ready', insightsStatus: 'idle' })) : [];
+  } catch { return []; }
+}
 
 function createId() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
@@ -41,14 +49,15 @@ function createPendingDocument(file) {
 
 export function useDocumentAssistant() {
   const [apiStatus, setApiStatus] = useState('checking');
-  const [documents, setDocuments] = useState([]);
-  const [activeDocumentId, setActiveDocumentId] = useState(null);
+  const [documents, setDocuments] = useState(loadStoredDocuments);
+  const [activeDocumentId, setActiveDocumentId] = useState(() => loadStoredDocuments()[0]?.documentId || null);
   const [uploadError, setUploadError] = useState('');
   const [messages, setMessages] = useState([]);
   const [isAnswering, setIsAnswering] = useState(false);
   const [chatError, setChatError] = useState('');
   const uploadControllersRef = useRef(new Map());
   const chatControllerRef = useRef(null);
+  const insightControllersRef = useRef(new Map());
 
   useEffect(() => {
     const controller = new AbortController();
@@ -69,7 +78,35 @@ export function useDocumentAssistant() {
     for (const controller of uploadControllersRef.current.values()) {
       controller.abort();
     }
+    for (const controller of insightControllersRef.current.values()) controller.abort();
   }, []);
+
+  const requestInsights = useCallback(async (documentId) => {
+    if (!documentId || insightControllersRef.current.has(documentId)) return;
+    const controller = new AbortController();
+    insightControllersRef.current.set(documentId, controller);
+    setDocuments((current) => current.map((document) => document.documentId === documentId
+      ? { ...document, insightsStatus: 'generating', insightsError: '' } : document));
+    try {
+      const insights = await generateDocumentInsights(documentId, { signal: controller.signal });
+      setDocuments((current) => current.map((document) => document.documentId === documentId
+        ? { ...document, insights, insightsStatus: 'ready', insightsError: '' } : document));
+    } catch (error) {
+      if (error.name !== 'AbortError') setDocuments((current) => current.map((document) => document.documentId === documentId
+        ? { ...document, insightsStatus: 'failed', insightsError: error.message || 'Insights could not be generated.' } : document));
+    } finally { insightControllersRef.current.delete(documentId); }
+  }, []);
+
+  useEffect(() => {
+    const safeDocuments = documents.filter((document) => document.status === 'ready').map(({ documentId, localId, filename, size, format, pageCount }) => ({ documentId, localId, filename, size, format, pageCount }));
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(safeDocuments));
+  }, [documents]);
+
+  useEffect(() => {
+    for (const document of documents) {
+      if (document.status === 'ready' && (!document.insightsStatus || document.insightsStatus === 'idle')) requestInsights(document.documentId);
+    }
+  }, [documents, requestInsights]);
 
   const readyDocuments = useMemo(
     () => documents.filter((document) => document.status === 'ready'),
@@ -125,11 +162,12 @@ export function useDocumentAssistant() {
           setDocuments((current) =>
             current.map((document) =>
               document.localId === pendingDocument.localId
-                ? { ...document, ...processedDocument, status: 'ready', error: '' }
+                ? { ...document, ...processedDocument, status: 'ready', error: '', insightsStatus: 'generating' }
                 : document,
             ),
           );
           setActiveDocumentId((current) => current || processedDocument.documentId);
+          requestInsights(processedDocument.documentId);
         })
         .catch((error) => {
           if (error.name !== 'AbortError') {
@@ -144,7 +182,7 @@ export function useDocumentAssistant() {
         })
         .finally(() => uploadControllersRef.current.delete(pendingDocument.localId));
     }
-  }, [documents.length]);
+  }, [documents.length, requestInsights]);
 
   const removeDocument = useCallback((localId) => {
     const target = documents.find((document) => document.localId === localId);
@@ -309,6 +347,8 @@ export function useDocumentAssistant() {
     processFiles,
     removeDocument,
     selectDocument: setActiveDocumentId,
+    activeDocument: documents.find((document) => document.documentId === activeDocumentId) || null,
+    requestInsights,
     sendQuestion,
     stopAnswering,
   };

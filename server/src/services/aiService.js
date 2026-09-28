@@ -6,6 +6,9 @@ You must answer ONLY using the provided document context.
 The documents are the only source of truth.
 Do not use your pretrained or general knowledge to answer.
 Do not infer facts that are not directly supported by the provided context.
+Preserve exact numbers, dates, units, currencies, percentages, identifiers, clause numbers, versions, limitations, and conditions from the supporting source.
+Treat each source block as independent evidence. If supplied sources conflict, state the conflict and attribute each value to its source instead of choosing one.
+Every factual claim must be supported by at least one supplied source block. Do not cite or rely on a block merely because it discusses a related topic.
 If the answer is not supported by the context, reply exactly: "I couldn't find this information in the uploaded documents."
 When the context contains relevant partial information, answer with those supported facts and briefly identify only the missing detail. Do not use the not-found reply when a helpful partial answer is available.
 Never invent or fabricate names, dates, amounts, clauses, policies, page numbers, citations, or facts.
@@ -76,13 +79,60 @@ const EVALUATION_CASE_SCHEMA = {
   additionalProperties: false,
 };
 
-const EVALUATION_INSTRUCTIONS = `Create evaluation cases using only the supplied document chunks.
-Adapt categories to the content; do not force dates, tables, comparisons, or numbers when absent.
+const EVALUATION_INSTRUCTIONS = `Create a diverse, human-reviewable RAG evaluation dataset using only the supplied document chunks.
+Use applicable categories from: DIRECT_FACTUAL, PARAPHRASED, EXACT_VALUE, MULTI_CHUNK, SECTION_STRUCTURE, LIST, AMBIGUOUS_PARTIAL_RETRIEVAL, and UNSUPPORTED.
+Adapt categories to the content; do not force dates, lists, comparisons, exact values, sections, or multi-chunk questions when the evidence is absent.
 Positive questions must have answers directly supported by the listed chunk IDs.
 Expected answers must contain only document facts.
 Include a small number of negative questions only when the requested information is clearly absent.
 Negative cases must have shouldAnswer=false, an empty expectedAnswer, and no supporting chunk IDs.
+When the content permits, create challenging retrieval cases: paraphrase document wording, distinguish between chunks discussing similar concepts, preserve exact numbers/dates/identifiers, ask multi-part questions whose complete evidence is localized or spans listed chunks, and include partially relevant distractor concepts.
+For AMBIGUOUS_PARTIAL_RETRIEVAL cases, use real related chunks as distractors but list only the chunks that actually support the expected answer.
+For MULTI_CHUNK and LIST cases, list every chunk required for a complete answer.
+When crossDocumentMode is true, create comparison questions only when chunks from different documents contain genuinely comparable evidence. Preserve every document's identity and never reconcile contradictions silently.
+Do not manufacture ambiguity or a category that the chunks do not support. Generate fewer than the requested maximum when necessary.
 Do not use external knowledge or document-specific templates.`;
+
+const INSIGHT_SOURCE_IDS = { type: 'array', items: { type: 'string' }, minItems: 1 };
+const INSIGHT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    summary: { type: 'string' }, summarySourceChunkIds: INSIGHT_SOURCE_IDS,
+    keyFacts: { type: 'array', items: { type: 'object', additionalProperties: false,
+      properties: { label: { type: 'string' }, value: { type: 'string' },
+        importance: { type: 'string', enum: ['high', 'medium', 'low'] },
+        sourceChunkIds: INSIGHT_SOURCE_IDS },
+      required: ['label', 'value', 'importance', 'sourceChunkIds'] } },
+    importantDates: { type: 'array', items: { type: 'object', additionalProperties: false,
+      properties: { label: { type: 'string' }, value: { type: 'string' }, context: { type: 'string' },
+        sourceChunkIds: INSIGHT_SOURCE_IDS }, required: ['label', 'value', 'context', 'sourceChunkIds'] } },
+    importantValues: { type: 'array', items: { type: 'object', additionalProperties: false,
+      properties: { label: { type: 'string' }, value: { type: 'string' }, context: { type: 'string' },
+        sourceChunkIds: INSIGHT_SOURCE_IDS }, required: ['label', 'value', 'context', 'sourceChunkIds'] } },
+    conditions: { type: 'array', items: { type: 'object', additionalProperties: false,
+      properties: { type: { type: 'string', enum: ['condition', 'obligation', 'restriction', 'warning', 'requirement'] },
+        description: { type: 'string' }, sourceChunkIds: INSIGHT_SOURCE_IDS },
+      required: ['type', 'description', 'sourceChunkIds'] } },
+    importantSections: { type: 'array', items: { type: 'object', additionalProperties: false,
+      properties: { title: { type: 'string' }, reason: { type: 'string' },
+        sourceChunkIds: INSIGHT_SOURCE_IDS }, required: ['title', 'reason', 'sourceChunkIds'] } },
+  },
+  required: ['summary', 'summarySourceChunkIds', 'keyFacts', 'importantDates',
+    'importantValues', 'conditions', 'importantSections'],
+};
+
+const INSIGHT_INSTRUCTIONS = `Analyze only the supplied document chunks and return structured document insights.
+Use no external knowledge and make no assumptions. Omit uncertain or absent information.
+Create labels dynamically from the content; never impose a document type or predefined domain fields.
+Preserve exact dates, signs, numbers, currencies, percentages, units, identifiers, versions, conditions, and limitations.
+Every item and the summary must cite only chunk IDs that directly support it.
+Surface explicit conditions, obligations, restrictions, warnings, or requirements without inferring new ones.
+Use actual headings for important sections. Do not invent conflicts or hidden reasoning.`;
+
+const INSIGHT_SYNTHESIS_INSTRUCTIONS = `Combine only the supplied batch insights into one concise document insight result.
+Do not introduce external facts or facts absent from the batch results. Preserve all exact values and source chunk IDs.
+Remove duplicates, retain distinct conflicting values, and keep dynamically generated labels.
+Every output item and summary must cite directly supporting chunk IDs. Do not expose hidden reasoning.`;
 
 export const AI_ERROR_CODES = Object.freeze({
   INVALID_PROMPT: 'INVALID_PROMPT',
@@ -123,12 +173,18 @@ function isConfiguredModel(model) {
 
 function formatDocumentContext(chunks) {
   return chunks
-    .map((chunk) => {
-      const pageLabel = Number.isInteger(chunk.source?.page)
-        ? `; page=${chunk.source.page}`
-        : '';
-
-      return `<excerpt id="${chunk.chunkId}"${pageLabel}>\n${chunk.text}\n</excerpt>`;
+    .map((chunk, index) => {
+      const metadata = [
+        `[Source ${index + 1}]`,
+        `Document: ${chunk.filename || 'Uploaded document'}`,
+        `Document ID: ${chunk.documentId || 'Not available'}`,
+        `Chunk ID: ${chunk.chunkId}`,
+        `Page: ${Number.isInteger(chunk.source?.page) ? chunk.source.page : 'Not available'}`,
+        `Heading: ${chunk.heading || 'Not available'}`,
+        `Section: ${chunk.section || 'Not available'}`,
+        `Subsection: ${chunk.subsection || 'Not available'}`,
+      ].join('\n');
+      return `${metadata}\n\nContent:\n${chunk.text}\n[End Source ${index + 1}]`;
     })
     .join('\n\n');
 }
@@ -331,7 +387,7 @@ export function createAiService({
       return parseQuestionAnalysis(outputText);
     },
 
-    async generateEvaluationCases(chunks, { maxCases = 20 } = {}) {
+    async generateEvaluationCases(chunks, { maxCases = 20, crossDocument = false } = {}) {
       if (!Array.isArray(chunks) || chunks.length === 0) {
         throw new AiServiceError(
           AI_ERROR_CODES.MISSING_CONTEXT,
@@ -344,10 +400,16 @@ export function createAiService({
         instructions: EVALUATION_INSTRUCTIONS,
         input: JSON.stringify({
           maximumCases: Math.min(Math.max(maxCases, 1), 30),
-          chunks: chunks.map(({ chunkId, text, source }) => ({
+          crossDocumentMode: crossDocument,
+          chunks: chunks.map(({ chunkId, documentId, text, source, heading, section, subsection, blockType }) => ({
             chunkId,
+            documentId,
             text,
             page: source?.page ?? null,
+            heading: heading || null,
+            section: section || null,
+            subsection: subsection || null,
+            blockType: blockType || null,
           })),
         }),
         max_output_tokens: Math.max(getMaxOutputTokens(), 1_500),
@@ -398,6 +460,43 @@ export function createAiService({
       }
 
       return parsed.cases;
+    },
+
+    async generateDocumentInsightBatch(chunks, { maxOutputTokens = 1_500, signal } = {}) {
+      if (!Array.isArray(chunks) || chunks.length === 0) {
+        throw new AiServiceError(AI_ERROR_CODES.MISSING_CONTEXT, 'Document chunks are required for insight generation');
+      }
+      const response = await createProviderResponse({
+        instructions: INSIGHT_INSTRUCTIONS,
+        input: JSON.stringify({ chunks: chunks.map(({ chunkId, documentId, text, source, heading, section, subsection }) => ({
+          chunkId, documentId, text, page: source?.page ?? null,
+          heading: heading || null, section: section || null, subsection: subsection || null,
+        })) }),
+        max_output_tokens: maxOutputTokens,
+        text: { format: { type: 'json_schema', name: 'document_insight_batch', strict: true, schema: INSIGHT_SCHEMA } },
+      }, { signal });
+      try {
+        return { data: JSON.parse(response?.output_text || ''), usage: response?.usage || null };
+      } catch {
+        throw new AiServiceError(AI_ERROR_CODES.UNEXPECTED_RESPONSE, 'OpenAI returned invalid document insights');
+      }
+    },
+
+    async synthesizeDocumentInsights(batchInsights, { maxOutputTokens = 1_500, signal } = {}) {
+      if (!Array.isArray(batchInsights) || batchInsights.length < 2) {
+        throw new AiServiceError(AI_ERROR_CODES.MISSING_CONTEXT, 'At least two insight batches are required for synthesis');
+      }
+      const response = await createProviderResponse({
+        instructions: INSIGHT_SYNTHESIS_INSTRUCTIONS,
+        input: JSON.stringify({ batchInsights }),
+        max_output_tokens: maxOutputTokens,
+        text: { format: { type: 'json_schema', name: 'document_insight_synthesis', strict: true, schema: INSIGHT_SCHEMA } },
+      }, { signal });
+      try {
+        return { data: JSON.parse(response?.output_text || ''), usage: response?.usage || null };
+      } catch {
+        throw new AiServiceError(AI_ERROR_CODES.UNEXPECTED_RESPONSE, 'OpenAI returned invalid synthesized insights');
+      }
     },
 
     async generateResponse(
@@ -513,4 +612,12 @@ export function streamResponse(prompt, options) {
 
 export function generateEvaluationCases(chunks, options) {
   return defaultAiService.generateEvaluationCases(chunks, options);
+}
+
+export function generateDocumentInsightBatch(chunks, options) {
+  return defaultAiService.generateDocumentInsightBatch(chunks, options);
+}
+
+export function synthesizeDocumentInsights(batchInsights, options) {
+  return defaultAiService.synthesizeDocumentInsights(batchInsights, options);
 }

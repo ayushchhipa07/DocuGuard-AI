@@ -3,6 +3,7 @@ import aiRoutes from './routes/aiRoutes.js';
 import {
   createUploadDocumentController,
   createRemoveDocumentController,
+  createDocumentInsightsController,
 } from './controllers/documentController.js';
 import { createDocumentRouter } from './routes/documentRoutes.js';
 import { processUploadedDocument } from './services/documentService.js';
@@ -13,11 +14,13 @@ import { handleUnexpectedError } from './utils/errorHandler.js';
 export function createApp({
   processDocument = processUploadedDocument,
   deleteVectors = deleteDocumentVectors,
+  generateInsights,
 } = {}) {
   const app = express();
   const documentRoutes = createDocumentRouter({
     uploadHandler: createUploadDocumentController({ processDocument }),
     deleteHandler: createRemoveDocumentController({ deleteVectors }),
+    insightsHandler: createDocumentInsightsController(generateInsights ? { generateInsights } : {}),
   });
 
   app.disable('x-powered-by');

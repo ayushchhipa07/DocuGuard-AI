@@ -1,10 +1,12 @@
 import { documentConfig } from '../config/env.js';
 import {
   normalizeQuestion,
+  extractLexicalFeatures,
   tokenizeForRetrieval,
 } from './questionNormalizer.js';
 
-function scoreChunk(terms, chunk, documentTerms = new Set()) {
+function scoreChunk(features, chunk, documentTerms = new Set()) {
+  const { terms, quotedPhrases, exactCandidates } = features;
   const chunkTerms = new Set(tokenizeForRetrieval(chunk.text));
   const searchableTerms = new Set([...chunkTerms, ...documentTerms]);
   const normalizedChunk = normalizeQuestion(chunk.text);
@@ -18,10 +20,34 @@ function scoreChunk(terms, chunk, documentTerms = new Set()) {
     }
   }
 
+  const normalizedExactText = String(chunk.text).normalize('NFKC').toLocaleLowerCase('en');
+  const matchedPhrases = quotedPhrases.filter((phrase) => (
+    normalizedExactText.includes(phrase)
+  ));
+  const matchedExactValues = exactCandidates.filter((candidate) => (
+    normalizedExactText.includes(candidate)
+  ));
+  const termCoverage = terms.length === 0 ? 0 : matchedTerms.length / terms.length;
+  const phraseCoverage = quotedPhrases.length === 0
+    ? 0
+    : matchedPhrases.length / quotedPhrases.length;
+  const exactCoverage = exactCandidates.length === 0
+    ? 0
+    : matchedExactValues.length / exactCandidates.length;
+  const lexicalScore = Math.min(
+    1,
+    termCoverage * 0.65 + Math.min(phraseMatches * 0.08, 0.16)
+      + phraseCoverage * 0.1 + exactCoverage * 0.25,
+  );
+
   return {
     matchedTerms,
-    relevanceScore: terms.length === 0 ? 0 : matchedTerms.length / terms.length,
-    rankingScore: matchedTerms.length + phraseMatches * 0.5,
+    matchedPhrases,
+    matchedExactValues,
+    lexicalScore,
+    relevanceScore: lexicalScore,
+    rankingScore: lexicalScore,
+    retrievalType: 'lexical',
   };
 }
 
@@ -99,11 +125,15 @@ export function retrieveRelevantChunks(
     );
   }
 
+  const queryParts = [
+    questionAnalysis?.standaloneQuestion,
+    ...(questionAnalysis?.searchTerms || []),
+  ].filter(Boolean);
+  const features = extractLexicalFeatures(queryParts.join(' '));
   const terms = [
     ...new Set(
       [
-        questionAnalysis?.standaloneQuestion,
-        ...(questionAnalysis?.searchTerms || []),
+        ...queryParts,
       ].flatMap(tokenizeForRetrieval),
     ),
   ];
@@ -118,10 +148,14 @@ export function retrieveRelevantChunks(
 
       return document.chunks.map((chunk) => ({
         ...chunk,
-        ...scoreChunk(terms, chunk, documentTerms),
+        ...scoreChunk({ ...features, terms }, chunk, documentTerms),
       }));
     })
-    .filter((chunk) => chunk.matchedTerms.length > 0)
+    .filter((chunk) => (
+      chunk.matchedTerms.length > 0
+      || chunk.matchedPhrases.length > 0
+      || chunk.matchedExactValues.length > 0
+    ))
     .sort(
       (left, right) =>
         right.rankingScore - left.rankingScore ||

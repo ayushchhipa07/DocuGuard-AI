@@ -233,3 +233,61 @@ test('retrieves resume context for conversational questions and common typos', (
   assert.equal(experienceResults[0].chunkId, 'experience');
   assert.ok(employmentResults.length > 0);
 });
+
+test('lexical retrieval preserves exact phrases, amounts, dates, identifiers, and clauses', () => {
+  const document = {
+    filename: 'reference.pdf',
+    chunks: [
+      {
+        chunkId: 'exact', documentId: 'reference', chunkIndex: 0,
+        text: 'Clause 7.3 lists ₹1,25,000 for item INV-2026-001 on 15/09/2026. API v2.4 remains supported.',
+        heading: 'Reference Values', source: { page: 4 },
+      },
+      {
+        chunkId: 'other', documentId: 'reference', chunkIndex: 1,
+        text: 'General background information appears here.', source: { page: 5 },
+      },
+    ],
+  };
+
+  for (const query of [
+    '"INV-2026-001"',
+    '₹1,25,000',
+    '15/09/2026',
+    'Clause 7.3',
+    'API v2.4',
+  ]) {
+    const [result] = retrieveRelevantChunks(
+      searchAnalysis(query, []),
+      document,
+    );
+    assert.equal(result.chunkId, 'exact');
+    assert.ok(result.lexicalScore > 0);
+    assert.equal(result.heading, 'Reference Values');
+  }
+});
+
+test('lexical retrieval searches only the documents supplied by the authorized scope', () => {
+  const authorized = {
+    filename: 'selected.pdf',
+    chunks: [{
+      chunkId: 'allowed', documentId: 'allowed-document', chunkIndex: 0,
+      text: 'Reference code ZX-410 is enabled.', source: { page: 1 },
+    }],
+  };
+  const unselected = {
+    filename: 'private.pdf',
+    chunks: [{
+      chunkId: 'private', documentId: 'private-document', chunkIndex: 0,
+      text: 'Reference code ZX-410 contains private details.', source: { page: 1 },
+    }],
+  };
+
+  const results = retrieveRelevantChunks(
+    searchAnalysis('ZX-410', []),
+    [authorized],
+  );
+
+  assert.deepEqual(results.map((result) => result.documentId), ['allowed-document']);
+  assert.ok(!results.some((result) => result.documentId === unselected.chunks[0].documentId));
+});

@@ -129,8 +129,8 @@ export const ragConfig = Object.freeze({
   ),
   debug: readBoolean('RAG_DEBUG', process.env.RAG_DEBUG, false),
   hybridEnabled: readBoolean(
-    'RAG_HYBRID_ENABLED',
-    process.env.RAG_HYBRID_ENABLED,
+    'HYBRID_SEARCH_ENABLED',
+    process.env.HYBRID_SEARCH_ENABLED ?? process.env.RAG_HYBRID_ENABLED,
     true,
   ),
   candidateK: readInteger('RAG_CANDIDATE_K', process.env.RAG_CANDIDATE_K, 8, {
@@ -143,6 +143,36 @@ export const ragConfig = Object.freeze({
     0.5,
     { min: 0, max: 1 },
   ),
+  semanticWeight: readNumber(
+    'HYBRID_SEMANTIC_WEIGHT',
+    process.env.HYBRID_SEMANTIC_WEIGHT,
+    0.7,
+    { min: 0, max: 1 },
+  ),
+  lexicalWeight: readNumber(
+    'HYBRID_LEXICAL_WEIGHT',
+    process.env.HYBRID_LEXICAL_WEIGHT,
+    0.3,
+    { min: 0, max: 1 },
+  ),
+  semanticTopK: readInteger(
+    'HYBRID_SEMANTIC_TOP_K',
+    process.env.HYBRID_SEMANTIC_TOP_K,
+    8,
+    { min: 1, max: 40 },
+  ),
+  lexicalTopK: readInteger(
+    'HYBRID_LEXICAL_TOP_K',
+    process.env.HYBRID_LEXICAL_TOP_K,
+    8,
+    { min: 1, max: 40 },
+  ),
+  hybridFinalTopK: readInteger(
+    'HYBRID_FINAL_TOP_K',
+    process.env.HYBRID_FINAL_TOP_K,
+    8,
+    { min: 1, max: 40 },
+  ),
   rerankEnabled: readBoolean(
     'RERANK_ENABLED',
     process.env.RERANK_ENABLED,
@@ -154,6 +184,30 @@ export const ragConfig = Object.freeze({
     8,
     { min: 1, max: 40 },
   ),
+  rerankHybridWeight: readNumber(
+    'RERANK_HYBRID_WEIGHT',
+    process.env.RERANK_HYBRID_WEIGHT,
+    0.7,
+    { min: 0, max: 1 },
+  ),
+  rerankCoverageWeight: readNumber(
+    'RERANK_COVERAGE_WEIGHT',
+    process.env.RERANK_COVERAGE_WEIGHT,
+    0.15,
+    { min: 0, max: 1 },
+  ),
+  rerankExactWeight: readNumber(
+    'RERANK_EXACT_WEIGHT',
+    process.env.RERANK_EXACT_WEIGHT,
+    0.1,
+    { min: 0, max: 1 },
+  ),
+  rerankMetadataWeight: readNumber(
+    'RERANK_METADATA_WEIGHT',
+    process.env.RERANK_METADATA_WEIGHT,
+    0.05,
+    { min: 0, max: 1 },
+  ),
   finalContextTopK: readInteger(
     'RAG_FINAL_CONTEXT_TOP_K',
     process.env.RAG_FINAL_CONTEXT_TOP_K,
@@ -161,6 +215,26 @@ export const ragConfig = Object.freeze({
     { min: 1, max: 12 },
   ),
 });
+
+export const ragEvaluationConfig = Object.freeze({
+  casesPerDocument: readInteger('RAG_EVAL_CASES_PER_DOCUMENT',
+    process.env.RAG_EVAL_CASES_PER_DOCUMENT, 30, { min: 1, max: 30 }),
+  maxRecallDrop: readNumber('RAG_EVAL_MAX_RECALL_DROP',
+    process.env.RAG_EVAL_MAX_RECALL_DROP, 0.05, { min: 0, max: 1 }),
+});
+
+if (ragConfig.semanticWeight + ragConfig.lexicalWeight <= 0) {
+  throw new Error('At least one hybrid retrieval weight must be greater than zero.');
+}
+
+if (
+  ragConfig.rerankHybridWeight
+  + ragConfig.rerankCoverageWeight
+  + ragConfig.rerankExactWeight
+  + ragConfig.rerankMetadataWeight <= 0
+) {
+  throw new Error('At least one deterministic reranking weight must be greater than zero.');
+}
 
 const chunkSize = readInteger(
   'DOCUMENT_CHUNK_SIZE',
@@ -244,4 +318,10 @@ export const documentConfig = Object.freeze({
     1_000_000,
     { min: 10_000, max: 10_000_000 },
   ),
+});
+
+export const documentInsightConfig = Object.freeze({
+  maxChunksPerBatch: readInteger('DOCUMENT_INSIGHT_MAX_CHUNKS_PER_BATCH', process.env.DOCUMENT_INSIGHT_MAX_CHUNKS_PER_BATCH, 6, { min: 1, max: 20 }),
+  maxContextTokens: readInteger('DOCUMENT_INSIGHT_MAX_CONTEXT_TOKENS', process.env.DOCUMENT_INSIGHT_MAX_CONTEXT_TOKENS, 4_000, { min: 500, max: 20_000 }),
+  maxOutputTokens: readInteger('DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS', process.env.DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS, 1_500, { min: 300, max: 4_000 }),
 });

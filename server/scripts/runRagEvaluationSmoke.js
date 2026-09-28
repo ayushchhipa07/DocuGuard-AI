@@ -3,7 +3,10 @@ import { generateEvaluationCases, generateResponse } from '../src/services/aiSer
 import { buildLLMContext } from '../src/services/contextBuilder.js';
 import { generateEmbedding, generateEmbeddings } from '../src/services/embeddingService.js';
 import { assessGrounding, NOT_FOUND_ANSWER } from '../src/services/groundingService.js';
-import { evaluateDocument } from '../src/services/ragEvaluationService.js';
+import {
+  compareEvaluationReports,
+  createRagEvaluationService,
+} from '../src/services/ragEvaluationService.js';
 import { rerankHybridCandidates } from '../src/services/rerankingService.js';
 import { retrieveRelevantChunks } from '../src/services/retrievalService.js';
 import {
@@ -54,21 +57,41 @@ function prepareDocument(fixture) {
   };
 }
 
-async function retrieve(document, question) {
+async function retrieve(document, question, { rerankEnabled }) {
   const queryVector = await generateEmbedding(question);
   const semanticChunks = await searchRelevantChunks({
     queryVector,
     documentIds: [document.documentId],
-    topK: ragConfig.candidateK,
+    topK: ragConfig.semanticTopK,
     scoreThreshold: ragConfig.scoreThreshold,
   });
   const lexicalChunks = retrieveRelevantChunks(
     { intent: 'search', standaloneQuestion: question, searchTerms: [] },
     [document],
-    { maxChunks: ragConfig.candidateK, maxCharacters: 12_000 },
+    { maxChunks: ragConfig.lexicalTopK, maxCharacters: 12_000 },
   );
+  const baselineCandidates = rerankHybridCandidates({
+    query: question,
+    semanticChunks,
+    lexicalChunks,
+    enabled: false,
+    limit: ragConfig.hybridFinalTopK,
+  });
+  const reranked = rerankEnabled
+    ? rerankHybridCandidates({
+      query: question,
+      semanticChunks,
+      lexicalChunks,
+      enabled: true,
+      limit: ragConfig.rerankTopK,
+    })
+    : baselineCandidates;
 
-  return buildLLMContext(rerankHybridCandidates({ semanticChunks, lexicalChunks }));
+  return {
+    candidates: baselineCandidates,
+    reranked,
+    context: buildLLMContext(reranked),
+  };
 }
 
 async function answer(question, retrievedChunks) {
@@ -102,14 +125,24 @@ try {
       metadata: { filename: document.filename },
     });
 
-    const report = await evaluateDocument({
+    const generatedCases = await generateEvaluationCases(document.chunks, { maxCases: 4 });
+    const evaluator = createRagEvaluationService({
+      generateCases: async () => generatedCases,
+    });
+    const run = (rerankEnabled) => evaluator.evaluateDocument({
       document,
-      generateCases: generateEvaluationCases,
-      retrieve: ({ question }) => retrieve(document, question),
+      retrieve: ({ question }) => retrieve(document, question, { rerankEnabled }),
       answer: ({ question, retrievedChunks }) => answer(question, retrievedChunks),
       maxCases: 4,
     });
-    reports.push(report);
+    const baseline = await run(false);
+    const reranked = await run(true);
+    reports.push({
+      document: document.filename,
+      baseline,
+      reranked,
+      comparison: compareEvaluationReports(baseline, reranked),
+    });
   }
 
   process.stdout.write(`${JSON.stringify(reports, null, 2)}\n`);

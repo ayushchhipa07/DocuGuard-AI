@@ -83,3 +83,27 @@ export function tokenizeForRetrieval(value) {
     ),
   ];
 }
+
+function unique(values) {
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+}
+
+export function extractLexicalFeatures(value) {
+  const original = typeof value === 'string' ? value.normalize('NFKC') : '';
+  const quotedPhrases = unique([
+    ...original.matchAll(/["“”]([^"“”]{2,120})["“”]/gu),
+  ].map((match) => match[1].toLocaleLowerCase('en')));
+  const exactCandidates = unique([
+    ...(original.match(/\p{Sc}\s?\d[\d,.]*/gu) || []),
+    ...(original.match(/\b\d{1,4}(?:[./-]\d{1,4})+\b/gu) || []),
+    ...(original.match(/\b(?=[\p{L}\d.-]*\d)[\p{L}\d]+(?:[.-][\p{L}\d]+)+\b/gu) || []),
+    ...(original.match(/\b\d+(?:\.\d+)+\b/gu) || []),
+  ].map((match) => match.toLocaleLowerCase('en')));
+
+  return {
+    normalized: normalizeQuestion(original),
+    terms: tokenizeForRetrieval(original),
+    quotedPhrases,
+    exactCandidates,
+  };
+}

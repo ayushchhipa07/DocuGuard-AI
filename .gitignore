@@ -17,3 +17,8 @@ Thumbs.db
 .idea/
 .vscode/
 
+# Local reproducible RAG evaluation artifacts
+server/evaluation/datasets/*.json
+server/evaluation/reports/
+!server/evaluation/datasets/.gitkeep
+

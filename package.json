@@ -16,6 +16,12 @@
     "lint": "eslint .",
     "test": "npm run test --workspace=server",
     "evaluate:rag": "npm run evaluate:rag --workspace=server --",
+    "evaluate:rag:generate": "npm run evaluate:rag:generate --workspace=server --",
+    "evaluate:rag:baseline": "npm run evaluate:rag:baseline --workspace=server --",
+    "evaluate:rag:reranked": "npm run evaluate:rag:reranked --workspace=server --",
+    "evaluate:rag:compare": "npm run evaluate:rag:compare --workspace=server --",
+    "evaluate:rag:list": "npm run evaluate:rag:list --workspace=server --",
+    "evaluate:rag:show": "npm run evaluate:rag:show --workspace=server --",
     "reindex": "npm run reindex --workspace=server --",
     "check": "npm run lint && npm run test && npm run build"
   },

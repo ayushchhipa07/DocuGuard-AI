@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { NOT_FOUND_ANSWER } from '../src/services/groundingService.js';
 import {
+  assessAbstention,
   compareEvaluationReports,
   createRagEvaluationService,
+  evaluateExactValues,
+  generateEvaluationDatasetCases,
 } from '../src/services/ragEvaluationService.js';
 
 const chunk = {
@@ -45,7 +48,7 @@ test('evaluates dynamically generated positive and negative document cases', asy
   assert.equal(report.abstentionAccuracy, 1);
   assert.equal(report.falseAnswerRate, 0);
   assert.equal(report.sourceAccuracy, 1);
-  assert.deepEqual(report.failures, []);
+  assert.equal(Object.values(report.failures).reduce((sum, count) => sum + count, 0), 0);
 });
 
 test('reports N/A instead of inventing metrics without meaningful ground truth', async () => {
@@ -85,9 +88,7 @@ test('marks an accidentally answerable negative as invalid test data', async () 
 
   assert.equal(report.validEvaluationCases, 0);
   assert.equal(report.abstentionAccuracy, 'N/A');
-  assert.deepEqual(report.failures[0].failureCategories, [
-    'invalid_negative_case',
-  ]);
+  assert.equal(report.failures.invalid_evaluation_case, 1);
 });
 
 test('compares evaluation reports and identifies metric regressions', () => {
@@ -113,6 +114,82 @@ test('compares evaluation reports and identifies metric regressions', () => {
   assert.equal(comparison.metrics['retrieval.recallAt5'].delta, 'N/A');
   assert.deepEqual(comparison.regressions, [
     'retrieval.recallAt3',
-    'falseAnswerRate',
+    'abstention.falseAnswerRate',
   ]);
+});
+
+test('separates candidate and reranked metrics and classifies reranking failures', async () => {
+  const service = createRagEvaluationService({
+    generateCases: async () => [{
+      category: 'ambiguous', question: 'Which chunk is complete?',
+      expectedAnswer: 'The complete value is 42.',
+      supportingChunkIds: [chunk.chunkId], shouldAnswer: true,
+    }],
+  });
+  const distractor = { ...chunk, chunkId: 'document-1:chunk:other', text: 'Partial value.' };
+  const report = await service.evaluateDocument({
+    document: { documentId: 'document-1', filename: 'manual.docx', chunks: [chunk] },
+    retrieve: async () => ({
+      candidates: [chunk, distractor],
+      reranked: [distractor],
+      context: [distractor],
+    }),
+    answer: async () => ({ answer: NOT_FOUND_ANSWER, grounded: false, sources: [] }),
+  });
+
+  assert.equal(report.retrieval.recallAt1, 1);
+  assert.equal(report.reranking.recallAt1, 0);
+  assert.ok(report.cases[0].failureTypes.includes('RERANKING_FAILURE'));
+});
+
+test('maps dynamic cases to document evidence and preserves structure', async () => {
+  const cases = await generateEvaluationDatasetCases([
+    { documentId: 'document-1', filename: 'manual.docx', chunks: [chunk] },
+  ], { generateCases: async () => [{ category: 'section_structure', question: 'Warranty?',
+    expectedAnswer: chunk.text, supportingChunkIds: [chunk.chunkId], shouldAnswer: true }] });
+  assert.equal(cases[0].expectedEvidence[0].page, 2);
+  assert.equal(cases[0].expectedDocumentIds[0], 'document-1');
+});
+
+test('checks exact values deterministically without an LLM judge', () => {
+  assert.equal(evaluateExactValues('Version 3.2 costs ₹1,25,000.',
+    'Version 3.2 costs ₹1,25,000.').accuracy, 1);
+  assert.ok(evaluateExactValues('The value is 18%.', 'The value is 80%.').accuracy < 1);
+});
+
+test('accepts varied abstention wording and rejects unrelated citations', () => {
+  assert.equal(assessAbstention({ answer: 'That detail is not stated in the uploaded documents.',
+    grounded: false, sources: [] }).correct, true);
+  assert.equal(assessAbstention({ answer: 'That detail is not stated.', grounded: false,
+    sources: [{ chunkId: 'unrelated' }] }).correct, false);
+});
+
+test('reports multi-chunk partial context coverage and rank improvements', async () => {
+  const second = { ...chunk, chunkId: 'document-1:chunk:1', chunkIndex: 1,
+    text: 'Support is available by email.' };
+  const distractor = { ...chunk, chunkId: 'document-1:chunk:2', text: 'Other details.' };
+  const service = createRagEvaluationService({ generateCases: async () => [{
+    type: 'MULTI_CHUNK', question: 'Summarize warranty and support.',
+    expectedAnswer: `${chunk.text} ${second.text}`,
+    expectedChunkIds: [chunk.chunkId, second.chunkId], expectedBehavior: 'ANSWER',
+  }], assessGroundedAnswer: () => ({ grounded: true, coverage: 1 }) });
+  const report = await service.evaluateDocument({ document: { documentId: 'document-1',
+    filename: 'manual.docx', chunks: [chunk, second, distractor] },
+  retrieve: async () => ({ candidates: [distractor, chunk, second],
+    reranked: [chunk, second, distractor], context: [chunk] }),
+  answer: async () => ({ answer: chunk.text, grounded: true,
+    sources: [{ documentId: chunk.documentId, chunkId: chunk.chunkId }] }) });
+  assert.equal(report.cases[0].evidenceCoverage, 0.5);
+  assert.equal(report.cases[0].rankImprovement, 'improved');
+  assert.equal(report.cases[0].failureType, 'ANSWER_FAILURE');
+});
+
+test('detects configured recall regression while tolerating a small drop', () => {
+  const oldReport = { documents: [{ documentHash: 'a' }], retrieval: { recallAt5: 0.9 } };
+  const small = { documents: oldReport.documents, retrieval: { recallAt5: 0.87 } };
+  const large = { documents: oldReport.documents, retrieval: { recallAt5: 0.7 } };
+  assert.equal(compareEvaluationReports(oldReport, small, { maxRecallDrop: 0.05 }).status,
+    'NO CONFIGURED REGRESSION');
+  assert.equal(compareEvaluationReports(oldReport, large, { maxRecallDrop: 0.05 }).status,
+    'REGRESSION DETECTED');
 });

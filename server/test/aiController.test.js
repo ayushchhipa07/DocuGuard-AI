@@ -56,7 +56,8 @@ test('returns a grounded answer with genuine source metadata and bounded history
     success: true, answer: 'The notice period is thirty days.', grounded: true,
     sources: [{
       documentId: 'document-123', filename: 'employee-policy.pdf',
-      chunkId: 'document-123:chunk:0', page: 4, section: null,
+      chunkId: 'document-123:chunk:0', page: 4, heading: null, section: null,
+      subsection: null,
       excerpt: 'The notice period is thirty days for permanent employees.',
     }],
   });
@@ -142,7 +143,51 @@ test('searches multiple documents and reports the filename used', async () => {
   assert.equal(response.body.sources[0].filename, 'leave-policy.docx');
 });
 
-test('deduplicates source cards by document while preserving distinct PDF pages', async () => {
+test('uses NLP overview intent to summarize across multiple selected documents', async () => {
+  const second = { documentId: 'resume-456', filename: 'ayush-resume.pdf', chunks: [{
+    chunkId: 'resume-456:chunk:0', documentId: 'resume-456', chunkIndex: 0,
+    text: 'Ayush Chhipa is a full-stack developer.', source: { page: 1 },
+  }] };
+  let embeddingCalls = 0;
+  const controller = createChatController({
+    getDocuments: () => [storedDocument, second],
+    embedQuery: async () => { embeddingCalls += 1; return [0.1]; },
+    assessAnswer: () => ({ grounded: true, coverage: 1 }),
+    aiService: {
+      async analyzeQuestion() { return { intent: 'overview', standaloneQuestion: 'Summarize the selected documents', searchTerms: [] }; },
+      async generateResponse(_prompt, { chunks }) {
+        assert.equal(new Set(chunks.map((chunk) => chunk.documentId)).size, 2);
+        return { answer: 'The documents cover an employee notice period and Ayush Chhipa.' };
+      },
+    },
+  });
+  const response = await executeController(controller, { prompt: 'What are the key points in these documents?', documentIds: ['document-123', 'resume-456'] });
+  assert.equal(response.body.grounded, true);
+  assert.equal(embeddingCalls, 0);
+});
+
+test('uses dynamic NLP search terms and filename evidence for a conversational name question', async () => {
+  const resume = { documentId: 'resume-456', filename: 'Ayush_Chhipa_resume.pdf', chunks: [{
+    chunkId: 'resume-456:chunk:0', documentId: 'resume-456', chunkIndex: 0,
+    text: 'Ayush Chhipa is a full-stack developer working on web applications.', source: { page: 1 },
+  }] };
+  const controller = createChatController({
+    getDocuments: () => [storedDocument, resume], embedQuery: async () => [0.1], searchChunks: async () => [],
+    assessAnswer: () => ({ grounded: true, coverage: 1 }),
+    aiService: {
+      async analyzeQuestion() { return { intent: 'search', standaloneQuestion: 'Who is Ayush Chhipa?', searchTerms: ['Ayush Chhipa', 'full-stack developer'] }; },
+      async generateResponse(_prompt, { chunks }) {
+        assert.equal(chunks[0].documentId, 'resume-456');
+        return { answer: 'Ayush Chhipa is a full-stack developer working on web applications.' };
+      },
+    },
+  });
+  const response = await executeController(controller, { prompt: 'ayush chhipa who?', documentIds: ['document-123', 'resume-456'] });
+  assert.equal(response.body.grounded, true);
+  assert.equal(response.body.sources[0].filename, 'Ayush_Chhipa_resume.pdf');
+});
+
+test('maps source cards to the chunks that support answer claims', async () => {
   const chunks = [
     { chunkId: 'document-123:chunk:0', documentId: 'document-123', chunkIndex: 0, text: 'First policy section.', source: { page: null } },
     { chunkId: 'document-123:chunk:1', documentId: 'document-123', chunkIndex: 1, text: 'Second policy section.', source: { page: null } },
@@ -155,14 +200,14 @@ test('deduplicates source cards by document while preserving distinct PDF pages'
       ...chunk, filename: 'sample-hr-policy.docx', score: 0.9,
     })),
     assessAnswer: () => ({ grounded: true, coverage: 1 }),
-    aiService: { async generateResponse() { return { answer: 'A grounded policy summary.' }; } },
+    aiService: { async generateResponse() { return { answer: 'First policy section. Second policy section. Third policy section.' }; } },
   });
   const response = await executeController(controller, {
     prompt: 'Summarize this document',
     documentIds: ['document-123'],
   });
 
-  assert.equal(response.body.sources.length, 1);
+  assert.equal(response.body.sources.length, 3);
   assert.equal(response.body.sources[0].filename, 'sample-hr-policy.docx');
 });
 
@@ -209,6 +254,29 @@ test('rejects missing and expired document context', async () => {
   assert.equal(missingId.body.code, 'MISSING_DOCUMENT_CONTEXT');
   assert.equal(expiredId.statusCode, 404);
   assert.equal(expiredId.body.code, 'DOCUMENT_NOT_FOUND');
+});
+
+test('continues with semantic retrieval when lexical retrieval fails', async () => {
+  let generated = false;
+  const controller = createGroundedController({
+    retrieveLexical: () => { throw new Error('lexical index unavailable'); },
+    logger: { warn() {}, debug() {} },
+    aiService: {
+      async generateResponse() {
+        generated = true;
+        return { answer: 'The notice period is thirty days.' };
+      },
+    },
+  });
+
+  const response = await executeController(controller, {
+    prompt: 'What is the notice period?',
+    documentIds: [storedDocument.documentId],
+  });
+
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body.grounded, true);
+  assert.equal(generated, true);
 });
 
 test('returns a safe rate-limit error without provider details', async () => {

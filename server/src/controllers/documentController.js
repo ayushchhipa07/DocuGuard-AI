@@ -6,8 +6,13 @@ import {
 } from '../services/documentService.js';
 import {
   deleteDocument,
+  getDocument,
+  getDocumentInsights,
   saveDocument,
+  saveDocumentInsights,
 } from '../services/documentRepository.js';
+import { DocumentInsightError, generateDocumentInsights } from '../services/documentInsightService.js';
+import { AI_ERROR_CODES, AiServiceError } from '../services/aiService.js';
 import {
   VectorStoreError,
   deleteDocumentVectors,
@@ -129,3 +134,34 @@ export function createReindexDocumentsController({ reindex = reindexDocuments } 
 }
 
 export const reindexStoredDocuments = createReindexDocumentsController();
+
+export function createDocumentInsightsController({ findDocument = getDocument,
+  findCachedInsights = getDocumentInsights, cacheInsights = saveDocumentInsights,
+  generateInsights = generateDocumentInsights } = {}) {
+  return async function insights(request, response, next) {
+    const documentId = request.params.documentId;
+    if (typeof documentId !== 'string' || !documentId.trim() || documentId.length > 128) {
+      return response.status(400).json({ success: false, code: 'INVALID_DOCUMENT_ID', message: 'A valid document ID is required' });
+    }
+    const document = findDocument(documentId);
+    if (!document) return response.status(404).json({ success: false, code: 'DOCUMENT_NOT_FOUND', message: 'The document was not found or has expired' });
+    const cached = findCachedInsights(documentId, document.documentId);
+    if (cached) return response.status(200).json({ success: true, cached: true, insights: cached });
+    try {
+      const generated = await generateInsights(document, { signal: request.signal });
+      cacheInsights(documentId, document.documentId, generated);
+      return response.status(200).json({ success: true, cached: false, insights: generated });
+    } catch (error) {
+      if (error instanceof DocumentInsightError) {
+        return response.status(422).json({ success: false, code: error.code, message: error.message });
+      }
+      if (error instanceof AiServiceError) {
+        const status = error.code === AI_ERROR_CODES.RATE_LIMITED ? 429 : 502;
+        return response.status(status).json({ success: false, code: error.code, message: 'Document insights could not be generated. Please retry.' });
+      }
+      return next(error);
+    }
+  };
+}
+
+export const documentInsights = createDocumentInsightsController();

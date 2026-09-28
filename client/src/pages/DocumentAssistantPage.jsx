@@ -3,11 +3,13 @@ import { AppHeader } from '../components/AppHeader.jsx';
 import { ChatPanel } from '../components/ChatPanel.jsx';
 import { DocumentSidebar } from '../components/DocumentSidebar.jsx';
 import { DocumentUpload } from '../components/DocumentUpload.jsx';
+import { DocumentInsightsPanel } from '../components/DocumentInsightsPanel.jsx';
 import { useDocumentAssistant } from '../hooks/useDocumentAssistant.js';
 
 export function DocumentAssistantPage() {
   const assistant = useDocumentAssistant();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [view, setView] = useState('chat');
 
   useEffect(() => {
     function closeOnEscape(event) {
@@ -51,7 +53,8 @@ export function DocumentAssistantPage() {
               <div className="mobile-sidebar">{sidebar}</div>
             </div>
           ) : null}
-          <ChatPanel
+          <div className="workspace-main"><nav className="workspace-view-tabs" aria-label="Workspace view"><button className={view === 'chat' ? 'active' : ''} onClick={() => setView('chat')}>Ask</button><button className={view === 'insights' ? 'active' : ''} onClick={() => setView('insights')}>Insights</button></nav>
+          {view === 'chat' ? <ChatPanel
             messages={assistant.messages}
             canChat={assistant.canChat}
             readyDocumentCount={assistant.readyDocumentCount}
@@ -59,7 +62,7 @@ export function DocumentAssistantPage() {
             error={assistant.chatError}
             onSend={assistant.sendQuestion}
             onStop={assistant.stopAnswering}
-          />
+          /> : <DocumentInsightsPanel document={assistant.activeDocument} onRetry={assistant.requestInsights} onShowChat={() => setView('chat')} />}</div>
         </main>
       )}
 
