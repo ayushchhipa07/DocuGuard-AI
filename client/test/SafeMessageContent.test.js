@@ -42,3 +42,22 @@ test('workspace exposes only Ask and Insights document tools', async () => {
   assert.doesNotMatch(pageSource, />Compare<\/button>/);
   assert.doesNotMatch(pageSource, /DocumentComparisonPanel|StructuredDataPanel/);
 });
+
+test('insights uses explicit per-document selection with a visible time estimate', async () => {
+  const panelSource = await readFile(new URL('../src/components/DocumentInsightsPanel.jsx', import.meta.url), 'utf8');
+  assert.match(panelSource, /Document to analyze/);
+  assert.match(panelSource, /onChange=\{\(event\) => onSelect\(event\.target\.value\)\}/);
+  assert.match(panelSource, /Estimated time: 15–30 seconds/);
+  assert.match(panelSource, /role="progressbar"/);
+  assert.match(panelSource, /Insights ready/);
+});
+
+test('insights are generated on demand and temporary documents are not restored after expiry', async () => {
+  const hookSource = await readFile(new URL('../src/hooks/useDocumentAssistant.js', import.meta.url), 'utf8');
+  assert.match(hookSource, /LEGACY_WORKSPACE_STORAGE_KEYS/);
+  assert.match(hookSource, /localStorage\.removeItem\(key\)/);
+  assert.match(hookSource, /insightsStatus: 'idle'/);
+  assert.match(hookSource, /error\.code === 'DOCUMENT_NOT_FOUND'/);
+  assert.doesNotMatch(hookSource, /requestInsights\(processedDocument\.documentId\)/);
+  assert.doesNotMatch(hookSource, /localStorage\.setItem/);
+});

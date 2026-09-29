@@ -61,7 +61,13 @@ export function DocumentAssistantPage() {
             error={assistant.chatError}
             onSend={assistant.sendQuestion}
             onStop={assistant.stopAnswering}
-          /> : <DocumentInsightsPanel document={assistant.activeDocument} onRetry={assistant.requestInsights} onShowChat={() => setView('chat')} />}</div>
+          /> : <DocumentInsightsPanel
+            documents={assistant.documents}
+            document={assistant.activeDocument}
+            onSelect={assistant.selectDocument}
+            onGenerate={assistant.requestInsights}
+            onShowChat={() => setView('chat')}
+          />}</div>
         </main>
       )}
 

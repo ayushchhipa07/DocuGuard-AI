@@ -35,13 +35,25 @@ test('uses bounded batches and one synthesis call for a large document', async (
   assert.equal(batches, 2); assert.equal(synthesisCalls, 1); assert.equal(result.metadata.llmCalls, 3);
 });
 
-test('rejects hallucinated exact values and unavailable citations', async () => {
+test('rejects hallucinated exact values and safely omits unavailable citations', async () => {
   const unsupported = structuredClone(raw); unsupported.importantValues[0].value = 'INR 9,00,000';
   const generateUnsupported = createDocumentInsightService({ analyzeBatch: async () => ({ data: unsupported }), config: { maxChunksPerBatch: 10, maxContextTokens: 10_000, maxOutputTokens: 1000 } });
   await assert.rejects(() => generateUnsupported({ documentId: 'doc-1', chunks }), DocumentInsightError);
   const invalidSource = structuredClone(raw); invalidSource.keyFacts[0].sourceChunkIds = ['missing'];
   const generateInvalid = createDocumentInsightService({ analyzeBatch: async () => ({ data: invalidSource }), config: { maxChunksPerBatch: 10, maxContextTokens: 10_000, maxOutputTokens: 1000 } });
-  await assert.rejects(() => generateInvalid({ documentId: 'doc-1', chunks }), DocumentInsightError);
+  const result = await generateInvalid({ documentId: 'doc-1', chunks });
+  assert.deepEqual(result.keyFacts, []);
+  assert.equal(result.importantDates[0].sources[0].chunkId, 'c1');
+});
+
+test('keeps valid evidence when a citation list also contains an unavailable ID', async () => {
+  const mixedSources = structuredClone(raw);
+  mixedSources.summarySourceChunkIds = ['missing', 'c1'];
+  mixedSources.keyFacts[0].sourceChunkIds = ['missing', 'c2'];
+  const generate = createDocumentInsightService({ analyzeBatch: async () => ({ data: mixedSources }), config: { maxChunksPerBatch: 10, maxContextTokens: 10_000, maxOutputTokens: 1000 } });
+  const result = await generate({ documentId: 'doc-1', chunks });
+  assert.deepEqual(result.summarySources.map((source) => source.chunkId), ['c1']);
+  assert.deepEqual(result.keyFacts[0].sources.map((source) => source.chunkId), ['c2']);
 });
 
 test('marks differing values with the same dynamic label as a conflict', async () => {

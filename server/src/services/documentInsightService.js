@@ -45,25 +45,28 @@ function validateAndMap(raw, chunks) {
     || categories.some((key) => !Array.isArray(raw[key]))) {
     throw new DocumentInsightError(DOCUMENT_INSIGHT_ERROR_CODES.INVALID_OUTPUT, 'The model returned an invalid insight structure');
   }
-  const mapSources = (ids) => {
-    if (!Array.isArray(ids) || !ids.length || ids.some((id) => !byId.has(id))) {
-      throw new DocumentInsightError(DOCUMENT_INSIGHT_ERROR_CODES.INVALID_SOURCE, 'An insight referenced unavailable document evidence');
-    }
-    return [...new Set(ids)].map((id) => sourceFor(byId.get(id)));
-  };
+  const availableIds = (ids) => Array.isArray(ids)
+    ? [...new Set(ids.filter((id) => byId.has(id)))] : [];
+  const mapSources = (ids) => availableIds(ids).map((id) => sourceFor(byId.get(id)));
   const validateValues = (text, ids) => {
     const normalizeValue = (value) => value.replace(/[.;:]+$/u, '');
     const evidence = new Set(extractClaimValues(ids.map((id) => byId.get(id)?.text || '').join('\n')).map(normalizeValue));
     const unsupported = extractClaimValues(text).map(normalizeValue).filter((value) => !evidence.has(value));
     if (unsupported.length) throw new DocumentInsightError(DOCUMENT_INSIGHT_ERROR_CODES.UNSUPPORTED_VALUE, 'An insight contained an exact value not present in its cited evidence');
   };
+  const summaryIds = availableIds(raw.summarySourceChunkIds);
+  const summaryFallbackIds = chunks.slice(0, 6).map((chunk) => chunk.chunkId);
   const mapped = { version: DOCUMENT_INSIGHT_VERSION, summary: raw.summary.trim(),
-    summarySources: mapSources(raw.summarySourceChunkIds) };
+    summarySources: mapSources(summaryIds.length ? summaryIds : summaryFallbackIds) };
   for (const key of categories) {
-    mapped[key] = raw[key].map((item) => {
+    mapped[key] = raw[key].flatMap((item) => {
+      const sourceIds = availableIds(item.sourceChunkIds);
+      // A provider can occasionally return a malformed chunk reference. Omit
+      // only that unsupported item instead of failing every valid insight.
+      if (!sourceIds.length) return [];
       const text = item.value || item.description || item.reason || '';
-      validateValues(text, item.sourceChunkIds);
-      return { ...item, sources: mapSources(item.sourceChunkIds), sourceChunkIds: undefined };
+      validateValues(text, sourceIds);
+      return [{ ...item, sources: mapSources(sourceIds), sourceChunkIds: undefined }];
     });
   }
   return mapped;
@@ -97,7 +100,8 @@ export function createDocumentInsightService({ analyzeBatch = generateDocumentIn
     if (!document?.documentId || !Array.isArray(document.chunks) || !document.chunks.length) {
       throw new DocumentInsightError(DOCUMENT_INSIGHT_ERROR_CODES.INVALID_OUTPUT, 'The document has no extracted content to analyze');
     }
-    const batches = createInsightBatches(document.chunks, config);
+    const documentChunks = document.chunks.map((chunk) => ({ ...chunk, filename: document.filename }));
+    const batches = createInsightBatches(documentChunks, config);
     const batchResults = [];
     let inputTokens = 0; let outputTokens = 0;
     for (const batch of batches) {
@@ -112,7 +116,7 @@ export function createDocumentInsightService({ analyzeBatch = generateDocumentIn
       raw = result.data || result;
       outputTokens += result.usage?.output_tokens || 0;
     }
-    const insights = deduplicateAndMarkConflicts(validateAndMap(raw, document.chunks));
+    const insights = deduplicateAndMarkConflicts(validateAndMap(raw, documentChunks));
     return { ...insights, documentId: document.documentId, documentHash: document.documentId,
       generatedAt: new Date().toISOString(), metadata: { model: aiConfig.model, chunksProcessed: document.chunks.length,
         batches: batches.length, llmCalls: batches.length + (batches.length > 1 ? 1 : 0), approximateInputTokens: inputTokens,

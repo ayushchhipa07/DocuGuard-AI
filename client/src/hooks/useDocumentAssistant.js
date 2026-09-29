@@ -11,14 +11,10 @@ import { updateMessage } from '../utils/chatMessages.js';
 
 const MAX_CONVERSATION_MESSAGES = 6;
 const MAX_WORKSPACE_DOCUMENTS = 10;
-const WORKSPACE_STORAGE_KEY = 'docuguard.workspace.documents.v1';
-
-function loadStoredDocuments() {
-  try {
-    const stored = JSON.parse(localStorage.getItem(WORKSPACE_STORAGE_KEY) || '[]');
-    return Array.isArray(stored) ? stored.map((document) => ({ ...document, status: 'ready', insightsStatus: 'idle' })) : [];
-  } catch { return []; }
-}
+const LEGACY_WORKSPACE_STORAGE_KEYS = [
+  'docuguard.workspace.documents.v1',
+  'docuguard.workspace.activeDocument.v1',
+];
 
 function createId() {
   return globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
@@ -61,8 +57,8 @@ function createPendingDocument(file) {
 
 export function useDocumentAssistant() {
   const [apiStatus, setApiStatus] = useState('checking');
-  const [documents, setDocuments] = useState(loadStoredDocuments);
-  const [activeDocumentId, setActiveDocumentId] = useState(() => loadStoredDocuments()[0]?.documentId || null);
+  const [documents, setDocuments] = useState([]);
+  const [activeDocumentId, setActiveDocumentId] = useState(null);
   const [uploadError, setUploadError] = useState('');
   const [messages, setMessages] = useState([]);
   const [isAnswering, setIsAnswering] = useState(false);
@@ -73,6 +69,10 @@ export function useDocumentAssistant() {
 
   useEffect(() => {
     const controller = new AbortController();
+
+    // Documents live only in temporary server memory. Clear metadata written by
+    // older builds so a reload never presents an expired document as available.
+    for (const key of LEGACY_WORKSPACE_STORAGE_KEYS) localStorage.removeItem(key);
 
     getApiHealth({ signal: controller.signal })
       .then(() => setApiStatus('online'))
@@ -104,21 +104,23 @@ export function useDocumentAssistant() {
       setDocuments((current) => current.map((document) => document.documentId === documentId
         ? { ...document, insights, insightsStatus: 'ready', insightsError: '' } : document));
     } catch (error) {
-      if (error.name !== 'AbortError') setDocuments((current) => current.map((document) => document.documentId === documentId
-        ? { ...document, insightsStatus: 'failed', insightsError: error.message || 'Insights could not be generated.' } : document));
+      if (error.name !== 'AbortError') {
+        if (error.code === 'DOCUMENT_NOT_FOUND') {
+          setDocuments((current) => current.filter((document) => document.documentId !== documentId));
+          setActiveDocumentId((current) => current === documentId ? null : current);
+          setUploadError('This temporary document expired. Please upload it again to generate insights.');
+        } else {
+          setDocuments((current) => current.map((document) => document.documentId === documentId
+            ? { ...document, insightsStatus: 'failed', insightsError: error.message || 'Insights could not be generated.' } : document));
+        }
+      }
     } finally { insightControllersRef.current.delete(documentId); }
   }, []);
 
   useEffect(() => {
-    const safeDocuments = documents.filter((document) => document.status === 'ready').map(({ documentId, localId, filename, size, format, pageCount }) => ({ documentId, localId, filename, size, format, pageCount }));
-    localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(safeDocuments));
-  }, [documents]);
-
-  useEffect(() => {
-    for (const document of documents) {
-      if (document.status === 'ready' && (!document.insightsStatus || document.insightsStatus === 'idle')) requestInsights(document.documentId);
-    }
-  }, [documents, requestInsights]);
+    if (activeDocumentId && documents.some((document) => document.documentId === activeDocumentId)) return;
+    setActiveDocumentId(documents.find((document) => document.status === 'ready')?.documentId || null);
+  }, [activeDocumentId, documents]);
 
   const readyDocuments = useMemo(
     () => documents.filter((document) => document.status === 'ready'),
@@ -174,12 +176,11 @@ export function useDocumentAssistant() {
           setDocuments((current) =>
             current.map((document) =>
               document.localId === pendingDocument.localId
-                ? { ...document, ...processedDocument, status: 'ready', error: '', insightsStatus: 'generating' }
+                ? { ...document, ...processedDocument, status: 'ready', error: '', insightsStatus: 'idle' }
                 : document,
             ),
           );
           setActiveDocumentId((current) => current || processedDocument.documentId);
-          requestInsights(processedDocument.documentId);
         })
         .catch((error) => {
           if (error.name !== 'AbortError') {
@@ -194,7 +195,7 @@ export function useDocumentAssistant() {
         })
         .finally(() => uploadControllersRef.current.delete(pendingDocument.localId));
     }
-  }, [documents.length, requestInsights]);
+  }, [documents.length]);
 
   const removeDocument = useCallback((localId) => {
     const target = documents.find((document) => document.localId === localId);
