@@ -18,6 +18,12 @@ function GroundedIcon() {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 20 6.5v5.9c0 4.8-3.2 8.3-8 9.6-4.8-1.3-8-4.8-8-9.6V6.5L12 3Z" /><path d="m8.5 12 2.2 2.2 4.8-5" /></svg>;
 }
 
+function CopyIcon({ copied = false }) {
+  return copied
+    ? <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>
+    : <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>;
+}
+
 const suggestedQuestions = [
   { label: 'Quick overview', question: 'Summarize the documents' },
   { label: 'Important details', question: 'What are the key points in these documents?' },
@@ -32,6 +38,7 @@ function formatTime(timestamp) {
 
 export function ChatPanel({ messages, canChat, readyDocumentCount, isAnswering, error, onSend, onStop }) {
   const [draft, setDraft] = useState('');
+  const [copiedMessageId, setCopiedMessageId] = useState(null);
   const messageListRef = useRef(null);
   const inputRef = useRef(null);
   const shouldAutoScrollRef = useRef(true);
@@ -67,6 +74,17 @@ export function ChatPanel({ messages, canChat, readyDocumentCount, isAnswering, 
     if (!question || !canChat || isAnswering) return;
     setDraft('');
     await onSend(question);
+  }
+
+  async function copyAnswer(message) {
+    if (!message.content || !globalThis.navigator?.clipboard) return;
+    try {
+      await globalThis.navigator.clipboard.writeText(message.content);
+      setCopiedMessageId(message.id);
+      globalThis.setTimeout(() => setCopiedMessageId((current) => current === message.id ? null : current), 1800);
+    } catch {
+      setCopiedMessageId(null);
+    }
   }
 
   return (
@@ -130,7 +148,23 @@ export function ChatPanel({ messages, canChat, readyDocumentCount, isAnswering, 
               )}
               {message.streamStatus === 'cancelled' ? <p className="stream-status">Generation stopped.</p> : null}
               {message.streamStatus === 'interrupted' ? <p className="stream-status stream-status--error">Response interrupted.</p> : null}
-              {message.streamStatus === 'complete' && message.grounded ? <SourceList sources={message.sources} /> : null}
+              {message.streamStatus === 'complete' && message.grounded && readyDocumentCount > 1
+                ? <SourceList sources={message.sources} />
+                : null}
+              {message.role === 'assistant' && message.content && message.streamStatus !== 'streaming' && message.streamStatus !== 'waiting' ? (
+                <div className="message-actions">
+                  <button
+                    className={`message-action${copiedMessageId === message.id ? ' message-action--copied' : ''}`}
+                    type="button"
+                    onClick={() => copyAnswer(message)}
+                    aria-label={copiedMessageId === message.id ? 'Answer copied' : 'Copy answer'}
+                    title={copiedMessageId === message.id ? 'Copied' : 'Copy answer'}
+                  >
+                    <CopyIcon copied={copiedMessageId === message.id} />
+                    <span>{copiedMessageId === message.id ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
           </article>
         ))}

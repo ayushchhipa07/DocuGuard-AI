@@ -26,6 +26,14 @@ test('accepts grounded summaries that use headings and list-item labels', () => 
   assert.equal(assessGrounding(summary, policyChunks).grounded, true);
 });
 
+test('does not treat Markdown presentation headings as unsupported document entities', () => {
+  const context = [{ text: 'The assignment requires email open tracking and a recipient dashboard.' }];
+  const answer = '## Overview\nThe assignment requires email open tracking.\n\n## Key Points\n- It requires a recipient dashboard.';
+  const result = assessGrounding(answer, context);
+  assert.equal(result.grounded, true);
+  assert.deepEqual(result.unsupportedCapitalizedTerms, []);
+});
+
 test('accepts a supported partial answer when an exact duration is not stated', () => {
   const resumeChunks = [{
     text: 'Professional Experience: Businessnow — Full Stack Developer — June 2023 to Present.',

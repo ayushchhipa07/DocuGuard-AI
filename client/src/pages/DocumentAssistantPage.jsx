@@ -10,7 +10,6 @@ export function DocumentAssistantPage() {
   const assistant = useDocumentAssistant();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [view, setView] = useState('chat');
-
   useEffect(() => {
     function closeOnEscape(event) {
       if (event.key === 'Escape') setSidebarOpen(false);

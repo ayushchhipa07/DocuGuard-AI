@@ -38,6 +38,11 @@ function extractUnsupportedCapitalizedTerms(answer, contextTerms) {
   const sentencesAndLines = String(answer).split(/(?<=[.!?])\s+|\n+/u);
 
   for (const sentence of sentencesAndLines) {
+    // Markdown headings describe presentation, not document facts. Treating
+    // words such as "Points" in "## Key Points" as unsupported named entities
+    // caused a grounded streamed answer to be replaced after generation.
+    if (/^\s*#{1,6}\s+\S/u.test(sentence)) continue;
+
     const capitalizedTerms = [
       ...sentence.matchAll(/\b[A-Z][\p{L}-]{2,}\b/gu),
     ];

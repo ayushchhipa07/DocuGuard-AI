@@ -36,6 +36,18 @@ function createMessage(role, content, options = {}) {
   };
 }
 
+function cachedSummaryFor(documents, question) {
+  if (!/^\s*(summar(?:ize|ise)|give (?:me )?an? (?:summary|overview)|what are the key points)\b/i.test(question)) return null;
+  if (!documents.length || documents.some((document) => document.insightsStatus !== 'ready' || !document.insights)) return null;
+  const sections = documents.map((document) => {
+    const insight = document.insights;
+    const facts = (insight.keyFacts || []).slice(0, 6).map((fact) => `- **${fact.label}:** ${fact.value}`);
+    return [`## ${document.filename}`, insight.summary, facts.length ? `### Key Points\n${facts.join('\n')}` : null].filter(Boolean).join('\n\n');
+  });
+  const sources = documents.flatMap((document) => document.insights.summarySources || []);
+  return { answer: `# Document Summary\n\n${sections.join('\n\n')}`, sources };
+}
+
 function createPendingDocument(file) {
   return {
     localId: createId(),
@@ -217,6 +229,16 @@ export function useDocumentAssistant() {
 
     if (!prompt || documentIds.length === 0 || chatControllerRef.current) {
       return false;
+    }
+
+    const cachedSummary = cachedSummaryFor(readyDocuments, prompt);
+    if (cachedSummary) {
+      setMessages((current) => [...current,
+        createMessage('user', prompt, { grounded: null }),
+        createMessage('assistant', cachedSummary.answer, { grounded: true, sources: cachedSummary.sources, streamStatus: 'complete' }),
+      ]);
+      setChatError('');
+      return true;
     }
 
     const userMessage = createMessage('user', prompt, { grounded: null });

@@ -1,7 +1,7 @@
 export function SourceList({ sources }) {
   const uniqueSources = [...new Map(
     sources.map((source) => [
-      `${source.documentId}:${source.page ?? 'document'}:${source.section ?? ''}`,
+      source.documentId || source.filename,
       source,
     ]),
   ).values()];
@@ -12,22 +12,15 @@ export function SourceList({ sources }) {
 
   return (
     <div className="source-panel" aria-label="Answer sources">
-      <strong>Sources</strong>
+      <strong>{uniqueSources.length === 1 ? 'Source' : 'Sources'}</strong>
       <div className="source-list">
         {uniqueSources.map((source) => (
-          <div className="source-card" key={`${source.documentId}:${source.page ?? 'document'}:${source.section ?? ''}`}>
-            <span aria-hidden="true">▤</span>
-            <div>
-              <strong>{source.filename}</strong>
-              {Number.isInteger(source.page) ? <small>Page {source.page}</small> : null}
-              {source.section ? <small>{source.section}</small> : null}
-              {source.excerpt ? (
-                <details className="source-excerpt">
-                  <summary>Why this answer?</summary>
-                  <p>{source.excerpt}</p>
-                </details>
-              ) : null}
-            </div>
+          <div className="source-card" key={source.documentId || source.filename} title={source.filename}>
+            <span className="source-card__icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M7 3h7l4 4v14H7z" /><path d="M14 3v5h5M10 12h5M10 16h5" /></svg>
+            </span>
+            <strong>{source.filename}</strong>
+            <span className="source-card__verified" aria-label="Verified document source">✓</span>
           </div>
         ))}
       </div>

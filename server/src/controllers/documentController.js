@@ -8,11 +8,20 @@ import {
   deleteDocument,
   getDocument,
   getDocumentInsights,
+  getStructuredExtraction,
+  getDocumentComparison,
+  getImpactAnalysis,
   saveDocument,
   saveDocumentInsights,
+  saveStructuredExtraction,
+  saveDocumentComparison,
+  saveImpactAnalysis,
 } from '../services/documentRepository.js';
 import { DocumentInsightError, generateDocumentInsights } from '../services/documentInsightService.js';
 import { AI_ERROR_CODES, AiServiceError } from '../services/aiService.js';
+import { StructuredExtractionError, extractStructuredDocument } from '../services/structuredExtractionService.js';
+import { COMPARISON_ERROR_CODES, DOCUMENT_COMPARISON_VERSION, DocumentComparisonError, compareDocuments } from '../services/documentComparisonService.js';
+import { CHANGE_IMPACT_VERSION, analyzeChangeImpact } from '../services/changeImpactService.js';
 import {
   VectorStoreError,
   deleteDocumentVectors,
@@ -165,3 +174,65 @@ export function createDocumentInsightsController({ findDocument = getDocument,
 }
 
 export const documentInsights = createDocumentInsightsController();
+
+export function createStructuredExtractionController({ findDocument = getDocument,
+  findCachedExtraction = getStructuredExtraction, cacheExtraction = saveStructuredExtraction,
+  extractDocument = extractStructuredDocument } = {}) {
+  return async function structuredExtraction(request, response, next) {
+    const documentId = request.params.documentId;
+    if (typeof documentId !== 'string' || !documentId.trim() || documentId.length > 128) {
+      return response.status(400).json({ success: false, code: 'INVALID_DOCUMENT_ID', message: 'A valid document ID is required' });
+    }
+    const document = findDocument(documentId);
+    if (!document) return response.status(404).json({ success: false, code: 'DOCUMENT_NOT_FOUND', message: 'The document was not found or has expired' });
+    const cached = findCachedExtraction(documentId, document.documentId);
+    if (cached) return response.status(200).json({ success: true, cached: true, documentId, extraction: cached, metadata: cached.metadata });
+    try {
+      const extraction = await extractDocument(document);
+      cacheExtraction(documentId, document.documentId, extraction);
+      return response.status(200).json({ success: true, cached: false, documentId, extraction, metadata: extraction.metadata });
+    } catch (error) {
+      if (error instanceof StructuredExtractionError) {
+        return response.status(422).json({ success: false, code: error.code, message: error.message });
+      }
+      if (error instanceof AiServiceError) {
+        const status = error.code === AI_ERROR_CODES.RATE_LIMITED ? 429 : error.code === AI_ERROR_CODES.TIMEOUT ? 504 : 502;
+        return response.status(status).json({ success: false, code: error.code, message: 'Structured extraction could not be completed. Please retry.' });
+      }
+      return next(error);
+    }
+  };
+}
+
+export const structuredExtraction = createStructuredExtractionController();
+
+export function createDocumentComparisonController({ findDocument = getDocument,
+  findCachedComparison = getDocumentComparison, cacheComparison = saveDocumentComparison,
+  compare = compareDocuments } = {}) {
+  return async function documentComparison(request, response, next) {
+    const { documentAId, documentBId } = request.body || {};
+    const validId = (id) => typeof id === 'string' && id.trim() && id.length <= 128;
+    if (!validId(documentAId) || !validId(documentBId)) return response.status(400).json({ success: false, code: 'INVALID_DOCUMENT_IDS', message: 'Two valid document IDs are required' });
+    if (documentAId === documentBId) return response.status(400).json({ success: false, code: COMPARISON_ERROR_CODES.SAME_DOCUMENT, message: 'Choose two different documents' });
+    const documentA = findDocument(documentAId); const documentB = findDocument(documentBId);
+    if (!documentA || !documentB) return response.status(404).json({ success: false, code: 'DOCUMENT_NOT_FOUND', message: 'One or both documents were not found or have expired' });
+    const cached = findCachedComparison(documentA.documentId, documentB.documentId, DOCUMENT_COMPARISON_VERSION);
+    if (cached) return response.status(200).json({ success: true, cached: true, comparison: cached, metadata: cached.metadata });
+    try {
+      const comparison = await compare(documentA, documentB);
+      cacheComparison(documentA.documentId, documentB.documentId, DOCUMENT_COMPARISON_VERSION, comparison);
+      return response.status(200).json({ success: true, cached: false, comparison, metadata: comparison.metadata });
+    } catch (error) {
+      if (error instanceof DocumentComparisonError) return response.status(422).json({ success: false, code: error.code, message: error.message });
+      if (error instanceof AiServiceError) {
+        const status = error.code === AI_ERROR_CODES.RATE_LIMITED ? 429 : error.code === AI_ERROR_CODES.TIMEOUT ? 504 : 502;
+        return response.status(status).json({ success: false, code: error.code, message: 'Document comparison could not be completed. Please retry.' });
+      }
+      return next(error);
+    }
+  };
+}
+
+export const documentComparison = createDocumentComparisonController();
+export function createChangeImpactController({findDocument=getDocument,findComparison=getDocumentComparison,cacheComparison=saveDocumentComparison,compare=compareDocuments,findImpact=getImpactAnalysis,cacheImpact=saveImpactAnalysis,analyze=analyzeChangeImpact}={}){return async function impact(request,response,next){const{documentAId,documentBId}=request.body||{};const valid=id=>typeof id==='string'&&id.trim()&&id.length<=128;if(!valid(documentAId)||!valid(documentBId))return response.status(400).json({success:false,code:'INVALID_DOCUMENT_IDS',message:'Two valid document IDs are required'});if(documentAId===documentBId)return response.status(400).json({success:false,code:COMPARISON_ERROR_CODES.SAME_DOCUMENT,message:'Choose two different documents'});const a=findDocument(documentAId),b=findDocument(documentBId);if(!a||!b)return response.status(404).json({success:false,code:'DOCUMENT_NOT_FOUND',message:'One or both documents were not found or have expired'});const cached=findImpact(a.documentId,b.documentId,DOCUMENT_COMPARISON_VERSION,CHANGE_IMPACT_VERSION);if(cached)return response.json({success:true,cached:true,impactAnalysis:cached,metadata:cached.metadata});try{let comparison=findComparison(a.documentId,b.documentId,DOCUMENT_COMPARISON_VERSION);if(!comparison){comparison=await compare(a,b);cacheComparison(a.documentId,b.documentId,DOCUMENT_COMPARISON_VERSION,comparison);}const result=await analyze(comparison,a,b);cacheImpact(a.documentId,b.documentId,DOCUMENT_COMPARISON_VERSION,CHANGE_IMPACT_VERSION,result);return response.json({success:true,cached:false,impactAnalysis:result,metadata:result.metadata});}catch(error){if(error instanceof AiServiceError)return response.status(error.code===AI_ERROR_CODES.TIMEOUT?504:502).json({success:false,code:error.code,message:'Change impact analysis could not be completed. Please retry.'});return next(error);}};}
+export const changeImpact=createChangeImpactController();

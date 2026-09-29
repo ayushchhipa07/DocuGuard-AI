@@ -1,68 +1,60 @@
+import { Fragment } from 'react';
+
 function InlineText({ text }) {
-  const parts = String(text).split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
-
+  const parts = String(text).split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
   return parts.map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={`${part}-${index}`}>{part.slice(2, -2)}</strong>;
-    }
-
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={`${part}-${index}`}>{part.slice(1, -1)}</code>;
-    }
-
-    return part;
+    if (part.startsWith('**') && part.endsWith('**')) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('*') && part.endsWith('*')) return <em key={index}>{part.slice(1, -1)}</em>;
+    if (part.startsWith('`') && part.endsWith('`')) return <code key={index}>{part.slice(1, -1)}</code>;
+    return <Fragment key={index}>{part}</Fragment>;
   });
 }
 
+function isDivider(line) {
+  return /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+}
+
+function cells(line) {
+  return line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
+}
+
 export function SafeMessageContent({ content }) {
-  const lines = String(content).split('\n');
-  const blocks = [];
-  let list = null;
+  const lines = String(content).split('\n'); const blocks = [];
+  let list = null; let paragraph = [];
+  const flushParagraph = () => { if (paragraph.length) blocks.push({ type: 'p', text: paragraph.join(' ') }); paragraph = []; };
+  const flushList = () => { if (list) blocks.push(list); list = null; };
 
-  function flushList() {
-    if (list) {
-      blocks.push(list);
-      list = null;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (line.trim().startsWith('```')) {
+      flushParagraph(); flushList(); const language = line.trim().slice(3).trim(); const code = [];
+      while (++index < lines.length && !lines[index].trim().startsWith('```')) code.push(lines[index]);
+      blocks.push({ type: 'code', language, text: code.join('\n') }); continue;
     }
-  }
-
-  lines.forEach((line, index) => {
-    const unordered = line.match(/^\s*[-*]\s+(.+)/);
-    const ordered = line.match(/^\s*\d+[.)]\s+(.+)/);
-
+    if (index + 1 < lines.length && line.includes('|') && isDivider(lines[index + 1])) {
+      flushParagraph(); flushList(); const headers = cells(line); const rows = []; index += 1;
+      while (index + 1 < lines.length && lines[index + 1].includes('|') && lines[index + 1].trim()) rows.push(cells(lines[++index]));
+      blocks.push({ type: 'table', headers, rows }); continue;
+    }
+    const heading = line.match(/^\s*(#{1,4})\s+(.+)/); const unordered = line.match(/^\s*[-*]\s+(.+)/);
+    const ordered = line.match(/^\s*\d+[.)]\s+(.+)/); const quote = line.match(/^\s*>\s?(.*)/);
+    if (heading) { flushParagraph(); flushList(); blocks.push({ type: 'heading', level: heading[1].length, text: heading[2] }); continue; }
+    if (quote) { flushParagraph(); flushList(); blocks.push({ type: 'quote', text: quote[1] }); continue; }
     if (unordered || ordered) {
-      const type = ordered ? 'ol' : 'ul';
-      if (!list || list.type !== type) {
-        flushList();
-        list = { type, items: [] };
-      }
-      list.items.push((unordered || ordered)[1]);
-      return;
+      flushParagraph(); const type = ordered ? 'ol' : 'ul';
+      if (!list || list.type !== type) { flushList(); list = { type, items: [] }; }
+      list.items.push((unordered || ordered)[1]); continue;
     }
+    flushList(); if (!line.trim()) flushParagraph(); else paragraph.push(line.trim());
+  }
+  flushParagraph(); flushList();
 
-    flushList();
-    if (line.trim()) {
-      blocks.push({ type: 'p', text: line, key: index });
-    }
-  });
-  flushList();
-
-  return (
-    <div className="safe-message-content">
-      {blocks.map((block, index) => {
-        if (block.type === 'p') {
-          return <p key={`p-${block.key}`}><InlineText text={block.text} /></p>;
-        }
-
-        const ListTag = block.type;
-        return (
-          <ListTag key={`${block.type}-${index}`}>
-            {block.items.map((item, itemIndex) => (
-              <li key={`${item}-${itemIndex}`}><InlineText text={item} /></li>
-            ))}
-          </ListTag>
-        );
-      })}
-    </div>
-  );
+  return <div className="safe-message-content">{blocks.map((block, index) => {
+    if (block.type === 'p') return <p key={index}><InlineText text={block.text} /></p>;
+    if (block.type === 'heading') { const Tag = `h${block.level}`; return <Tag key={index}><InlineText text={block.text} /></Tag>; }
+    if (block.type === 'quote') return <blockquote key={index}><InlineText text={block.text} /></blockquote>;
+    if (block.type === 'code') return <pre key={index}><code data-language={block.language || undefined}>{block.text}</code></pre>;
+    if (block.type === 'table') return <div className="message-table-wrap" key={index}><table><thead><tr>{block.headers.map((value, i) => <th key={i}><InlineText text={value} /></th>)}</tr></thead><tbody>{block.rows.map((row, r) => <tr key={r}>{row.map((value, c) => <td key={c}><InlineText text={value} /></td>)}</tr>)}</tbody></table></div>;
+    const Tag = block.type; return <Tag key={index}>{block.items.map((item, i) => <li key={i}><InlineText text={item} /></li>)}</Tag>;
+  })}</div>;
 }

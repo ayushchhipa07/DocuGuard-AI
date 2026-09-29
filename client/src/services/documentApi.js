@@ -62,3 +62,4 @@ export async function generateDocumentInsights(documentId, { signal } = {}) {
   });
   return data.insights;
 }
+

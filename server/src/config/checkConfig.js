@@ -6,6 +6,8 @@ import {
   ragEvaluationConfig,
   vectorStoreConfig,
   serverConfig,
+  structuredExtractionConfig,
+  documentComparisonConfig,
 } from './env.js';
 
 const safeConfiguration = {
@@ -42,6 +44,9 @@ const safeConfiguration = {
   ragFinalContextTopK: ragConfig.finalContextTopK,
   apiKeyConfigured: aiConfig.apiKeyConfigured,
   maxOutputTokens: aiConfig.maxOutputTokens,
+  chatSimpleMaxOutputTokens: aiConfig.simpleMaxOutputTokens,
+  chatStandardMaxOutputTokens: aiConfig.standardMaxOutputTokens,
+  chatDetailedMaxOutputTokens: aiConfig.detailedMaxOutputTokens,
   aiRequestTimeoutMs: aiConfig.requestTimeoutMs,
   documentChunkSize: documentConfig.chunkSize,
   documentChunkOverlap: documentConfig.chunkOverlap,
@@ -54,6 +59,12 @@ const safeConfiguration = {
   documentTtlMinutes: documentConfig.documentTtlMinutes,
   maxStoredDocuments: documentConfig.maxStoredDocuments,
   maxExtractedCharacters: documentConfig.maxExtractedCharacters,
+  structuredExtractionMaxChunksPerBatch: structuredExtractionConfig.maxChunksPerBatch,
+  structuredExtractionMaxContextTokens: structuredExtractionConfig.maxContextTokens,
+  structuredExtractionMaxOutputTokens: structuredExtractionConfig.maxOutputTokens,
+  documentComparisonMaxSemanticCandidates: documentComparisonConfig.maxSemanticCandidates,
+  documentComparisonMaxContextTokens: documentComparisonConfig.maxContextTokens,
+  documentComparisonMaxOutputTokens: documentComparisonConfig.maxOutputTokens,
 };
 
 console.log('Safe server configuration check:');

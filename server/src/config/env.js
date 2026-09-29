@@ -80,6 +80,18 @@ export const aiConfig = Object.freeze({
     350,
     { min: 50, max: 2_000 },
   ),
+  simpleMaxOutputTokens: readInteger(
+    'CHAT_SIMPLE_MAX_OUTPUT_TOKENS', process.env.CHAT_SIMPLE_MAX_OUTPUT_TOKENS, 180,
+    { min: 50, max: 600 },
+  ),
+  standardMaxOutputTokens: readInteger(
+    'CHAT_STANDARD_MAX_OUTPUT_TOKENS', process.env.CHAT_STANDARD_MAX_OUTPUT_TOKENS, 350,
+    { min: 100, max: 1_000 },
+  ),
+  detailedMaxOutputTokens: readInteger(
+    'CHAT_DETAILED_MAX_OUTPUT_TOKENS', process.env.CHAT_DETAILED_MAX_OUTPUT_TOKENS, 700,
+    { min: 200, max: 2_000 },
+  ),
   requestTimeoutMs: readInteger(
     'AI_REQUEST_TIMEOUT_MS',
     process.env.AI_REQUEST_TIMEOUT_MS,
@@ -323,5 +335,22 @@ export const documentConfig = Object.freeze({
 export const documentInsightConfig = Object.freeze({
   maxChunksPerBatch: readInteger('DOCUMENT_INSIGHT_MAX_CHUNKS_PER_BATCH', process.env.DOCUMENT_INSIGHT_MAX_CHUNKS_PER_BATCH, 6, { min: 1, max: 20 }),
   maxContextTokens: readInteger('DOCUMENT_INSIGHT_MAX_CONTEXT_TOKENS', process.env.DOCUMENT_INSIGHT_MAX_CONTEXT_TOKENS, 4_000, { min: 500, max: 20_000 }),
-  maxOutputTokens: readInteger('DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS', process.env.DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS, 1_500, { min: 300, max: 4_000 }),
+  maxOutputTokens: readInteger('DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS', process.env.DOCUMENT_INSIGHT_MAX_OUTPUT_TOKENS, 3_000, { min: 300, max: 4_000 }),
+});
+
+export const structuredExtractionConfig = Object.freeze({
+  maxChunksPerBatch: readInteger('STRUCTURED_EXTRACTION_MAX_CHUNKS_PER_BATCH', process.env.STRUCTURED_EXTRACTION_MAX_CHUNKS_PER_BATCH, 6, { min: 1, max: 20 }),
+  maxContextTokens: readInteger('STRUCTURED_EXTRACTION_MAX_CONTEXT_TOKENS', process.env.STRUCTURED_EXTRACTION_MAX_CONTEXT_TOKENS, 4_000, { min: 500, max: 20_000 }),
+  maxOutputTokens: readInteger('STRUCTURED_EXTRACTION_MAX_OUTPUT_TOKENS', process.env.STRUCTURED_EXTRACTION_MAX_OUTPUT_TOKENS, 1_500, { min: 300, max: 4_000 }),
+});
+
+export const documentComparisonConfig = Object.freeze({
+  maxSemanticCandidates: readInteger('DOCUMENT_COMPARISON_MAX_SEMANTIC_CANDIDATES', process.env.DOCUMENT_COMPARISON_MAX_SEMANTIC_CANDIDATES, 12, { min: 0, max: 30 }),
+  maxContextTokens: readInteger('DOCUMENT_COMPARISON_MAX_CONTEXT_TOKENS', process.env.DOCUMENT_COMPARISON_MAX_CONTEXT_TOKENS, 3_000, { min: 500, max: 12_000 }),
+  maxOutputTokens: readInteger('DOCUMENT_COMPARISON_MAX_OUTPUT_TOKENS', process.env.DOCUMENT_COMPARISON_MAX_OUTPUT_TOKENS, 1_200, { min: 200, max: 3_000 }),
+});
+export const changeImpactConfig = Object.freeze({
+  maxCandidates: readInteger('CHANGE_IMPACT_MAX_CANDIDATES', process.env.CHANGE_IMPACT_MAX_CANDIDATES, 8, { min: 1, max: 30 }),
+  maxContextTokens: readInteger('CHANGE_IMPACT_MAX_CONTEXT_TOKENS', process.env.CHANGE_IMPACT_MAX_CONTEXT_TOKENS, 3_000, { min: 500, max: 12_000 }),
+  maxOutputTokens: readInteger('CHANGE_IMPACT_MAX_OUTPUT_TOKENS', process.env.CHANGE_IMPACT_MAX_OUTPUT_TOKENS, 1_000, { min: 200, max: 3_000 }),
 });

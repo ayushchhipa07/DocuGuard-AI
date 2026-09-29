@@ -133,6 +133,24 @@ test('includes only the supplied bounded conversation history', async () => {
   });
 });
 
+test('applies an adaptive answer budget and concise non-repetitive style', async () => {
+  let capturedRequest;
+  const service = createTestService(async (request) => {
+    capturedRequest = request;
+    return { output_text: '15 days written notice.' };
+  });
+
+  await service.generateResponse('What is the probation notice period?', {
+    chunks: documentChunks,
+    responseProfile: { type: 'factual', maxOutputTokens: 180 },
+  });
+
+  assert.equal(capturedRequest.max_output_tokens, 180);
+  assert.match(capturedRequest.input[0].content, /1-4 sentences/);
+  assert.match(capturedRequest.instructions, /Do not repeat the question, conclusion/);
+  assert.match(capturedRequest.instructions, /Do not add filler/);
+});
+
 test('rejects missing document context before creating a client', async () => {
   let clientCreated = false;
   const service = createTestService(async () => ({ output_text: 'unused' }), {

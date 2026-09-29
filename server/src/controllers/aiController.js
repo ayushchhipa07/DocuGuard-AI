@@ -4,6 +4,7 @@ import { getDocuments as getStoredDocuments } from '../services/documentReposito
 import { buildLLMContext, buildLLMContextWithDiagnostics } from '../services/contextBuilder.js';
 import { assessEvidenceSufficiency, mapAnswerClaimsToSources, validateAnswerValues } from '../services/answerValidationService.js';
 import { createRagTrace } from '../services/ragTraceService.js';
+import { classifyAnswerRequest } from '../services/responsePolicyService.js';
 import {
   EMBEDDING_ERROR_CODES,
   EmbeddingServiceError,
@@ -440,6 +441,7 @@ export function createChatController({
       const result = await aiService.generateResponse(prompt, {
         chunks,
         conversationHistory,
+        responseProfile: classifyAnswerRequest(prompt),
       });
       const grounding = assessAnswer(result.answer, chunks);
       const valueValidation = validateAnswerValues(result.answer, chunks);
@@ -572,10 +574,13 @@ export function createStreamChatController({
 
       beginEventStream(response);
       let answer = '';
+      const responseProfile = classifyAnswerRequest(prompt);
+      const generationStartedAt = Date.now();
 
       for await (const delta of aiService.streamResponse(prompt, {
         chunks,
         conversationHistory,
+        responseProfile,
         signal: abortController.signal,
       })) {
         answer += delta;
@@ -597,6 +602,9 @@ export function createStreamChatController({
         if (ragConfig.debug) logger.debug('RAG streaming answer trace', {
           ...trace, generatedAnswer: answer, returnedSources: sourceResult.sources,
           validation: { grounding, values: valueValidation, citationComplete: sourceResult.mapping.complete },
+          generationMetrics: { answerCharacters: answer.length, approximateOutputTokens: Math.ceil(answer.length / 4),
+            contextChunks: chunks.length, generationTimeMs: Date.now() - generationStartedAt,
+            maxOutputTokens: responseProfile.maxOutputTokens, responseType: responseProfile.type, llmCalls: 1 },
         });
         writeStreamEvent(response, {
           type: 'done',

@@ -4,6 +4,9 @@ import {
   createUploadDocumentController,
   createRemoveDocumentController,
   createDocumentInsightsController,
+  createStructuredExtractionController,
+  createDocumentComparisonController,
+  createChangeImpactController,
 } from './controllers/documentController.js';
 import { createDocumentRouter } from './routes/documentRoutes.js';
 import { processUploadedDocument } from './services/documentService.js';
@@ -15,12 +18,21 @@ export function createApp({
   processDocument = processUploadedDocument,
   deleteVectors = deleteDocumentVectors,
   generateInsights,
+  extractDocument,
+  compareDocuments,
+  analyzeImpact,
 } = {}) {
   const app = express();
   const documentRoutes = createDocumentRouter({
     uploadHandler: createUploadDocumentController({ processDocument }),
     deleteHandler: createRemoveDocumentController({ deleteVectors }),
     insightsHandler: createDocumentInsightsController(generateInsights ? { generateInsights } : {}),
+    extractionHandler: createStructuredExtractionController(extractDocument ? { extractDocument } : {}),
+    comparisonHandler: createDocumentComparisonController(compareDocuments ? { compare: compareDocuments } : {}),
+    impactHandler: createChangeImpactController({
+      ...(compareDocuments ? { compare: compareDocuments } : {}),
+      ...(analyzeImpact ? { analyze: analyzeImpact } : {}),
+    }),
   });
 
   app.disable('x-powered-by');

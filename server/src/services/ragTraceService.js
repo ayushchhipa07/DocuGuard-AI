@@ -19,7 +19,7 @@ function safeChunk(chunk) {
 
 export function createRagTrace({ query, retrievedCandidates = [], rerankedCandidates = [],
   selectedContext = [], contextDiagnostics = {}, promptMetadata = {}, generatedAnswer = null,
-  returnedSources = [] }) {
+  returnedSources = [], generationMetrics = {} }) {
   return {
     query,
     retrievedCandidates: retrievedCandidates.map(safeChunk),
@@ -36,5 +36,14 @@ export function createRagTrace({ query, retrievedCandidates = [], rerankedCandid
     },
     generatedAnswer,
     returnedSources,
+    generationMetrics: {
+      inputTokens: generationMetrics.inputTokens ?? null,
+      outputTokens: generationMetrics.outputTokens ?? null,
+      estimatedTotalTokens: generationMetrics.estimatedTotalTokens ?? null,
+      answerCharacters: generationMetrics.answerCharacters ?? 0,
+      generationTimeMs: generationMetrics.generationTimeMs ?? null,
+      llmCalls: generationMetrics.llmCalls ?? 0,
+      cacheHit: generationMetrics.cacheHit ?? false,
+    },
   };
 }
