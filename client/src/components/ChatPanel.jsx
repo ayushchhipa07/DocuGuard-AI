@@ -113,7 +113,7 @@ export function ChatPanel({ messages, canChat, readyDocumentCount, isAnswering, 
             <h2>{canChat ? 'What would you like to know?' : 'Add a document to begin'}</h2>
             <p>{canChat
               ? 'Ask a focused question or choose a starting point below. Answers stay grounded in your uploaded files.'
-              : 'Upload a PDF or Word document. DocuGuard only answers from the content you provide.'}</p>
+              : 'Upload a PDF, Word, or Excel document. DocuGuard only answers from the content you provide.'}</p>
             {canChat ? (
               <div className="example-prompts" aria-label="Suggested questions">
                 {suggestedQuestions.map((suggestion) => (
@@ -141,7 +141,7 @@ export function ChatPanel({ messages, canChat, readyDocumentCount, isAnswering, 
                 <strong>{message.role === 'assistant' ? 'DocuGuard AI' : 'You'}</strong>
                 <time dateTime={message.timestamp}>{formatTime(message.timestamp)}</time>
               </div>
-              {message.content ? <SafeMessageContent content={message.content} /> : (
+              {message.content ? <SafeMessageContent content={message.content} enhanceStructuredContent={message.role === 'assistant'} /> : (
                 <div className="stream-waiting" role="status" aria-label="DocuGuard is preparing an answer">
                   <span /><span /><span />
                 </div>

@@ -32,6 +32,7 @@ test('GET /api/health reports that the API is running', async () => {
 
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type'), /^application\/json/);
+  assert.match(response.headers.get('x-request-id'), /^[0-9a-f-]{36}$/u);
   assert.deepEqual(await response.json(), {
     success: true,
     message: 'DocuGuard AI API is running',

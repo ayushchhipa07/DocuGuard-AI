@@ -12,6 +12,7 @@ coverage/
 
 # Logs and local tooling
 *.log
+server/logs/
 .DS_Store
 Thumbs.db
 .idea/

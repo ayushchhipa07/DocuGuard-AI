@@ -32,7 +32,7 @@ export function classifyAnswerRequest(question) {
 
 export function responseStyleInstruction(type) {
   const instructions = {
-    factual: 'Give the direct answer in 1-4 sentences. Add no heading unless it improves clarity.',
+    factual: 'Give the direct answer in 1-4 sentences. When multiple attributes are requested, use a short lead followed by one bold-labeled Markdown bullet per attribute instead of semicolon-separated prose. Add no heading unless it improves clarity.',
     list: 'Give a short descriptive heading followed by a concise list.',
     explanation: 'Start with the direct explanation, then add only the supporting details needed.',
     summary: 'Use a short Overview, Key Points, and Important Details only when the evidence supports each section.',

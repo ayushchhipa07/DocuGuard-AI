@@ -3,10 +3,11 @@ import { changeImpactConfig } from '../config/env.js';
 import { extractClaimValues } from './answerValidationService.js';
 import { classifyImpactCandidates } from './aiService.js';
 import { tokenizeForRetrieval } from './questionNormalizer.js';
+import { sourceFromChunk } from './sourceMetadata.js';
 export const CHANGE_IMPACT_VERSION='1';
 const terms=(v)=>new Set(tokenizeForRetrieval(v));
 const overlap=(a,b)=>{const x=terms(a),y=terms(b);return x.size?[...x].filter(t=>y.has(t)).length/x.size:0;};
-const src=(c,d)=>({documentId:d.documentId,chunkId:c.chunkId,filename:d.filename,page:c.source?.page??null,heading:c.heading||null,section:c.section||null,subsection:c.subsection||null,excerpt:String(c.text).replace(/\s+/g,' ').trim().slice(0,360)});
+const src=(c,d)=>sourceFromChunk(c,d,360);
 const id=(changeId,chunkId)=>createHash('sha256').update(`${CHANGE_IMPACT_VERSION}:${changeId}:${chunkId}`).digest('hex').slice(0,20);
 export function createChangeImpactService({classify=classifyImpactCandidates,config=changeImpactConfig}={}){return async function analyze(comparison,a,b){
   const base={documentA:comparison.documentA,documentB:comparison.documentB};

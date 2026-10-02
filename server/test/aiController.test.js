@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createChatController } from '../src/controllers/aiController.js';
-import { NOT_FOUND_ANSWER } from '../src/services/groundingService.js';
+import { NOT_FOUND_ANSWER, UNVERIFIED_ANSWER } from '../src/services/groundingService.js';
 import { AI_ERROR_CODES, AiServiceError } from '../src/services/aiService.js';
 import {
   EMBEDDING_ERROR_CODES,
@@ -232,7 +232,7 @@ test('does not call an LLM to classify a greeting with no semantic results', asy
 test('suppresses an answer that fails post-generation grounding validation', async () => {
   const controller = createGroundedController({ assessAnswer: () => ({ grounded: false, coverage: 0.2 }), aiService: { async generateResponse() { return { answer: 'The CEO is Example Person.' }; } } });
   const response = await executeController(controller, { prompt: 'Who is the CEO?', documentIds: [storedDocument.documentId] });
-  assert.equal(response.body.answer, NOT_FOUND_ANSWER);
+  assert.equal(response.body.answer, UNVERIFIED_ANSWER);
   assert.equal(response.body.grounded, false);
   assert.deepEqual(response.body.sources, []);
 });

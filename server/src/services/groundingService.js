@@ -3,6 +3,8 @@ import { normalizeQuestion, tokenizeForRetrieval } from './questionNormalizer.js
 
 export const NOT_FOUND_ANSWER =
   "I couldn't find this information in the uploaded documents.";
+export const UNVERIFIED_ANSWER =
+  "I found related information, but I couldn't verify every requested detail safely. Try a smaller range or include the sheet and column names.";
 export const GREETING_ANSWER =
   'Hello! I can help you understand the information contained in your uploaded documents. Please ask me a question about them.';
 

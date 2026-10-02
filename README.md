@@ -1,7 +1,7 @@
 # DocuGuard AI
 
 DocuGuard AI is a full-stack document question-answering foundation with a
-React workspace, an Express API, PDF/DOCX text extraction, hybrid retrieval,
+React workspace, an Express API, PDF/DOCX/XLSX/XLS/XLSM extraction, hybrid retrieval,
 server-side OpenAI integration, and Qdrant vector storage.
 
 Document chunks are embedded once during ingestion and stored in Qdrant. Each
@@ -14,7 +14,7 @@ only relevant, threshold-qualified chunks are sent to the LLM.
 Upload
 Browser -> React -> multipart/form-data -> upload middleware
         -> document controller -> format parser -> text normalizer
-        -> deterministic chunker -> embedding service -> Qdrant vector store
+        -> structure-aware deterministic chunker -> embedding service -> Qdrant vector store
         -> ephemeral in-memory metadata/context repository
 
 Question
@@ -68,6 +68,12 @@ The backend loads `server/.env`. Never commit this file. Copy
 
 | Variable | Development default | Purpose |
 | --- | ---: | --- |
+| `LOG_LEVEL` | `info` | Minimum structured log level (`debug`, `info`, `warn`, or `error`) |
+| `LOG_TO_FILE` | `true` | Write privacy-safe JSON Lines logs to disk |
+| `LOG_TO_CONSOLE` | `true` | Mirror structured logs to the process console |
+| `LOG_DIRECTORY` | `server/logs` | Log output directory; configurable for mounted production storage |
+| `LOG_MAX_FILE_SIZE_MB` | `20` | Rotate the active daily log after this size |
+| `LOG_RETENTION_DAYS` | `14` | Remove application log files older than this period |
 | `EMBEDDING_MODEL` | `text-embedding-3-small` | Server-side embedding model |
 | `EMBEDDING_BATCH_SIZE` | `128` | Maximum inputs in one embedding request |
 | `QDRANT_URL` | `http://localhost:6333` | Backend-only Qdrant endpoint |
@@ -107,6 +113,13 @@ The backend loads `server/.env`. Never commit this file. Copy
 | `DOCUMENT_TTL_MINUTES` | `60` | Ephemeral document lifetime |
 | `MAX_STORED_DOCUMENTS` | `100` | Process-local document cap |
 | `MAX_EXTRACTED_CHARACTERS` | `1000000` | Normalized extraction safety cap |
+| `EXCEL_MAX_SHEETS` | `50` | Maximum worksheets per workbook |
+| `EXCEL_MAX_ROWS_PER_SHEET` | `50000` | Maximum used rows per worksheet |
+| `EXCEL_MAX_COLUMNS_PER_SHEET` | `256` | Maximum used columns per worksheet |
+| `EXCEL_MAX_CELLS` | `500000` | Maximum populated/used workbook cells |
+| `EXCEL_MAX_ZIP_ENTRIES` | `10000` | Maximum OOXML archive entries |
+| `EXCEL_MAX_UNCOMPRESSED_MB` | `50` | Maximum expanded OOXML size |
+| `EXCEL_MAX_FORMULA_LENGTH` | `2000` | Maximum stored formula text length |
 | `MAX_OUTPUT_TOKENS` | `350` | Maximum generated output tokens |
 | `AI_REQUEST_TIMEOUT_MS` | `30000` | Provider request timeout |
 | `AI_MAX_RETRIES` | `2` | SDK retry limit |
@@ -117,9 +130,24 @@ Check loaded non-secret configuration without printing the API key:
 npm run config:check --workspace=server
 ```
 
+## Production diagnostics
+
+The API writes newline-delimited JSON records to
+`server/logs/docuguard-YYYY-MM-DD.log` by default. Logs rotate by date and size,
+expire after the configured retention period, and are ignored by Git. Every
+HTTP response includes an `X-Request-Id` header; use that value to locate the
+matching request, retrieval, validation, or provider-error records.
+
+Prompt text, generated answers, document content, credentials, cookies, and
+authorization values are redacted. Diagnostic records contain operational
+metadata such as response status, latency, retrieval context count, validation
+reason codes, grounding coverage, and safe error classifications. Point
+`LOG_DIRECTORY` at durable mounted storage in a production deployment; do not
+serve the log directory through the frontend or a static file server.
+
 ## API
 
-Upload one PDF or DOCX document (maximum 5 MB by default):
+Upload one PDF, DOCX, XLSX, XLS, or XLSM document (maximum 5 MB by default):
 
 ```bash
 curl -X POST http://localhost:3000/api/documents/upload \
@@ -174,6 +202,16 @@ curl -X POST http://localhost:3000/api/ai/chat \
 
 DOCX sources return `page: null` because Word files do not contain reliable
 fixed page numbers. The application never invents page references.
+Excel sources return application-owned `sheetName`, row range, and column range
+metadata. XLSM files are read as workbook data only; VBA is never executed.
+For exact spreadsheet questions, the server first uses the parsed workbook cell
+graph instead of an LLM: it matches the requested label, follows adjacent or
+header-selected cells, and returns the exact source range. This is schema-free
+and supports independent key/value blocks, first-row data, and multi-period
+financial rows such as P&L and balance sheets without maintaining a list of
+business-specific field names. Aggregate and comparison questions continue
+through the deterministic calculation path so a label such as `Total Assets`
+does not conflict with a request to total a numeric column.
 
 Hybrid scores are calculated after independently normalizing semantic and
 lexical candidate scores:
@@ -329,6 +367,9 @@ npm run build
 - PDF pages are preserved when the parser provides page information. DOCX
   headings, lists, and tables depend on the fidelity of the current Mammoth
   text extraction and do not provide stable page numbers.
+- Spreadsheet regions are detected from contiguous populated rows and columns.
+  Formula text and cached values are readable, but formulas and VBA are never
+  executed or recalculated. Password-protected workbooks are not supported.
 - Evaluation questions are model-generated and can themselves be invalid. The
   evaluator flags answerable negative cases and excludes them from safety
   metrics, but a larger reviewed benchmark is still required for release

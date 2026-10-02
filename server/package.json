@@ -9,6 +9,7 @@
     "test": "node --test",
     "config:check": "node src/config/checkConfig.js",
     "eval:rag:smoke": "node scripts/runRagEvaluationSmoke.js",
+    "eval:excel:smoke": "node scripts/runExcelRagSmoke.js",
     "evaluate:rag": "node scripts/evaluateRag.js",
     "evaluate:rag:generate": "node scripts/evaluateRag.js --mode generate",
     "evaluate:rag:baseline": "node scripts/evaluateRag.js --mode baseline",
@@ -19,13 +20,14 @@
     "reindex": "node scripts/reindexDocuments.js"
   },
   "dependencies": {
-    "@qdrant/js-client-rest": "^1.19.0",
+    "@qdrant/js-client-rest": "1.18.0",
     "dotenv": "^18.0.3",
     "express": "^5.2.1",
     "mammoth": "^1.12.3",
     "multer": "^2.4.0",
     "openai": "^7.23.0",
-    "pdf-parse": "^2.4.5"
+    "pdf-parse": "^2.4.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "engines": {
     "node": "^20.19.0 || ^22.13.0 || >=24.0.0"

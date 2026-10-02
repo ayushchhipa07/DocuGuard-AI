@@ -13,6 +13,8 @@ import { processUploadedDocument } from './services/documentService.js';
 import { deleteDocumentVectors } from './services/vectorStoreService.js';
 import { handleDocumentUploadError } from './utils/documentUpload.js';
 import { handleUnexpectedError } from './utils/errorHandler.js';
+import { createRequestContext } from './middleware/requestContext.js';
+import { logger as defaultLogger } from './utils/logger.js';
 
 export function createApp({
   processDocument = processUploadedDocument,
@@ -21,6 +23,7 @@ export function createApp({
   extractDocument,
   compareDocuments,
   analyzeImpact,
+  logger = defaultLogger,
 } = {}) {
   const app = express();
   const documentRoutes = createDocumentRouter({
@@ -36,6 +39,7 @@ export function createApp({
   });
 
   app.disable('x-powered-by');
+  app.use(createRequestContext({ logger }));
   app.use(express.json({ limit: '1mb' }));
 
   app.get('/api/health', (_request, response) => {

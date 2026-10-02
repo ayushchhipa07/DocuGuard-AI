@@ -1,6 +1,7 @@
 import {
   DOCUMENT_ERROR_CODES,
   DocumentServiceError,
+  identifyUploadedDocument,
   processUploadedDocument,
   toPublicDocument,
 } from '../services/documentService.js';
@@ -30,17 +31,28 @@ import { reindexDocuments } from '../services/reindexService.js';
 
 export function createUploadDocumentController({
   processDocument = processUploadedDocument,
+  findDocument = getDocument,
 } = {}) {
   return async function upload(request, response, next) {
     if (!request.file) {
       return response.status(400).json({
         success: false,
         code: 'MISSING_FILE',
-        message: 'A PDF or DOCX file is required in the form field named file',
+        message: 'A PDF, DOCX, XLSX, XLS, or XLSM file is required in the form field named file',
       });
     }
 
     try {
+      const identity = identifyUploadedDocument(request.file);
+      const cachedDocument = findDocument(identity.documentId);
+      if (cachedDocument?.format === identity.format) {
+        const document = saveDocument(cachedDocument);
+        return response.status(200).json({
+          success: true,
+          cached: true,
+          document: toPublicDocument(document),
+        });
+      }
       const processedDocument = await processDocument(request.file);
       const document = saveDocument(processedDocument);
 
@@ -54,6 +66,7 @@ export function createUploadDocumentController({
           [DOCUMENT_ERROR_CODES.INVALID_DOCUMENT]: 400,
           [DOCUMENT_ERROR_CODES.SCANNED_PDF]: 422,
           [DOCUMENT_ERROR_CODES.EXTRACTED_TEXT_TOO_LARGE]: 413,
+          [DOCUMENT_ERROR_CODES.SPREADSHEET_LIMIT_EXCEEDED]: 413,
           [DOCUMENT_ERROR_CODES.EMBEDDING_FAILED]: 502,
           [DOCUMENT_ERROR_CODES.VECTOR_INDEX_FAILED]: 502,
         }[error.code] || 422;

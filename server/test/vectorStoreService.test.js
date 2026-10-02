@@ -138,6 +138,32 @@ test('upserts multiple chunks with deterministic IDs and required payload', asyn
   });
 });
 
+test('round-trips spreadsheet source metadata through Qdrant payloads', async () => {
+  let payload;
+  const client = createMockClient({
+    upsert: async (_collection, request) => { payload = request.points[0].payload; },
+    query: async () => ({ points: [{ score: 0.9, payload }] }),
+  });
+  const service = createService(client);
+  const chunk = {
+    ...createChunk(0),
+    source: { page: null, sheetName: 'March Sales', rowStart: 12, rowEnd: 18,
+      columnStart: 'A', columnEnd: 'F', regionId: 'region-1', headers: ['Product', 'Revenue'] },
+    sourceType: 'xlsx',
+  };
+  await service.upsertDocumentChunks({ documentId: 'document-1', chunks: [chunk],
+    embeddings: [[0.1, 0.2, 0.3]], metadata: { filename: 'Sales.xlsx' } });
+  assert.equal(payload.sheetName, 'March Sales');
+  assert.equal(payload.rowStart, 12);
+  assert.deepEqual(payload.headers, ['Product', 'Revenue']);
+
+  const [result] = await service.searchRelevantChunks({ queryVector: [0.1, 0.2, 0.3],
+    documentIds: ['document-1'], topK: 4, scoreThreshold: 0.2 });
+  assert.equal(result.source.sheetName, 'March Sales');
+  assert.equal(result.source.rowEnd, 18);
+  assert.equal(result.columnEnd, 'F');
+});
+
 test('generates stable Qdrant-compatible UUIDs from document and chunk IDs', () => {
   const first = createVectorId('doc', 'chunk');
   assert.equal(first, createVectorId('doc', 'chunk'));

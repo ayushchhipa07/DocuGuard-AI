@@ -37,7 +37,7 @@ const useCases = [
   },
 ];
 
-export function DocumentUpload({ error, onSelect }) {
+export function DocumentUpload({ error, onDismissError, onSelect }) {
   const inputRef = useRef(null);
   const [isDragging, setIsDragging] = useState(false);
 
@@ -55,7 +55,7 @@ export function DocumentUpload({ error, onSelect }) {
             <span>Without reading every page.</span>
           </h1>
           <p className="hero-summary">
-            Upload PDFs or Word files, ask questions in plain language, and get clear
+            Upload PDF, Word, or Excel files, ask questions in plain language, and get clear
             answers grounded only in your documents.
           </p>
 
@@ -133,12 +133,24 @@ export function DocumentUpload({ error, onSelect }) {
                 chooseFiles();
               }}
             >
-              Upload PDF or Word files
+              Upload PDF, Word, or Excel files
             </button>
             <small>Multiple files supported · 5 MB maximum per file</small>
           </div>
 
-          {error ? <div className="alert alert--error" role="alert"><span>!</span>{error}</div> : null}
+          {error ? (
+            <div className="alert alert--error" role="alert" aria-atomic="true">
+              <span aria-hidden="true">!</span>
+              <p>{error}</p>
+              <button
+                className="alert-dismiss"
+                type="button"
+                onClick={onDismissError}
+                aria-label="Dismiss upload error"
+                title="Dismiss"
+              >×</button>
+            </div>
+          ) : null}
 
           <div className="upload-privacy" id="privacy">
             <span aria-hidden="true">◇</span>
@@ -167,7 +179,7 @@ export function DocumentUpload({ error, onSelect }) {
       <div className="how-it-works" id="how-it-works">
         <strong>How it works</strong>
         <ol>
-          <li><span>1</span><div><strong>Upload</strong><small>Add PDF or Word files</small></div></li>
+          <li><span>1</span><div><strong>Upload</strong><small>Add PDF, Word, or Excel files</small></div></li>
           <li><span>2</span><div><strong>Ask</strong><small>Use your own words</small></div></li>
           <li><span>3</span><div><strong>Verify</strong><small>Review answer sources</small></div></li>
         </ol>

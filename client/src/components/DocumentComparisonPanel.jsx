@@ -29,7 +29,7 @@ export function DocumentComparisonPanel({ documents, comparison, impact, onCompa
     {mode==='impact'&&impact.status==='failed'?<div className="compare-error">{impact.error}</div>:null}
     {mode==='impact'&&impact.status==='ready'?<><div className="comparison-summary">{Object.entries(impact.result.summary).map(([k,v])=><div key={k}><strong>{v}</strong><span>{k}</span></div>)}</div><div className="comparison-list">{impact.result.impacts.map(item=><article className={`comparison-change comparison-change--${item.type}`} key={item.impactId}><header><span className="change-type">{item.type}</span><span>{Math.round(item.confidence*100)}% confidence</span></header><h3>{item.title}</h3><p>{item.description}</p><SourceList sources={item.relatedSources}/></article>)}</div></>:null}
     {mode==='impact'?null:<>
-    {ready.length < 2 ? <div className="compare-notice">Upload at least two ready PDF or DOCX documents to compare them.</div> : null}
+    {ready.length < 2 ? <div className="compare-notice">Upload at least two ready PDF, DOCX, XLSX, XLS, or XLSM documents to compare them.</div> : null}
     {documentAId && documentAId === documentBId ? <div className="compare-error">Choose two different documents.</div> : null}
     {comparison.status === 'failed' ? <div className="compare-error" role="alert">{comparison.error}</div> : null}
     {comparison.status === 'loading' ? <div className="insights-empty"><span className="insight-loader" /><h2>Comparing documents</h2><p>Aligning sections and validating meaningful changes.</p></div> : null}

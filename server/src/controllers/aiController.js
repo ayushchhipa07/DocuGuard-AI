@@ -12,6 +12,7 @@ import {
 } from '../services/embeddingService.js';
 import {
   NOT_FOUND_ANSWER,
+  UNVERIFIED_ANSWER,
   GREETING_ANSWER,
   assessGrounding,
 } from '../services/groundingService.js';
@@ -28,6 +29,9 @@ import {
   VectorStoreError,
   searchRelevantChunks,
 } from '../services/vectorStoreService.js';
+import { sourceFromChunk, sourceIdentity } from '../services/sourceMetadata.js';
+import { calculateSpreadsheetAnswer } from '../services/spreadsheetCalculationService.js';
+import { logger as defaultLogger } from '../utils/logger.js';
 
 const MAX_PROMPT_LENGTH = 4_000;
 const MAX_HISTORY_MESSAGE_LENGTH = 4_000;
@@ -104,6 +108,7 @@ function documentAnswer(
   grounded = false,
   sources = [],
   results,
+  extras = {},
 ) {
   return response.status(200).json({
     success: true,
@@ -111,6 +116,7 @@ function documentAnswer(
     grounded,
     sources,
     ...(results ? { results } : {}),
+    ...extras,
   });
 }
 
@@ -179,20 +185,11 @@ function buildSources(answer, chunks, documents) {
 
   for (const chunk of mapping.supportingChunks) {
     const document = documentsById.get(chunk.documentId);
-    const source = {
-      documentId: chunk.documentId,
-      filename: document?.filename || 'Uploaded document',
-      chunkId: chunk.chunkId,
-      page: chunk.source?.page ?? null,
-      heading: chunk.heading || null,
-      section: chunk.section || null,
-      subsection: chunk.subsection || null,
-      excerpt: chunk.text.slice(0, 320),
-    };
+    const source = sourceFromChunk(chunk, document);
     // Several retrieved chunks can belong to the same visible source. DOCX
     // chunks have no page number, so show the document once. PDF chunks are
     // grouped by page so genuinely different page references remain visible.
-    const key = `${source.documentId}:${source.chunkId}`;
+    const key = sourceIdentity(source);
     uniqueSources.set(key, source);
   }
 
@@ -369,7 +366,8 @@ export function createChatController({
   rerankCandidates = rerankHybridCandidates,
   buildContext = buildLLMContext,
   assessAnswer = assessGrounding,
-  logger = console,
+  calculateSpreadsheet = calculateSpreadsheetAnswer,
+  logger = defaultLogger,
 } = {}) {
   return async function chat(request, response, next) {
     const prompt = request.body?.prompt;
@@ -424,6 +422,18 @@ export function createChatController({
     }
 
     try {
+      const requestLogger = request.log;
+      const calculated = calculateSpreadsheet(prompt.trim(), documents);
+      if (calculated) {
+        requestLogger?.info('ai.answer_completed', {
+          mode: 'deterministic_spreadsheet',
+          calculationType: calculated.calculation?.type || null,
+          documentCount: documents.length,
+          sourceCount: calculated.sources?.length || 0,
+        });
+        return documentAnswer(response, calculated.answer, true, calculated.sources,
+          undefined, { calculation: calculated.calculation });
+      }
       const { chunks, trace, intent } = await retrieveSemanticContext(
         prompt.trim(),
         documentIds,
@@ -432,9 +442,17 @@ export function createChatController({
         { analyzeQuestion: aiService.analyzeQuestion?.bind(aiService), embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
       );
 
+      requestLogger?.info('ai.retrieval_completed', {
+        mode: 'standard',
+        intent,
+        documentCount: documents.length,
+        contextChunkCount: chunks.length,
+      });
+
       if (intent === 'greeting') return documentAnswer(response, GREETING_ANSWER, true, []);
 
       if (chunks.length === 0) {
+        requestLogger?.info('ai.answer_not_found', { reasonCode: 'NO_RELEVANT_CONTEXT' });
         return documentAnswer(response, NOT_FOUND_ANSWER, false, [], []);
       }
 
@@ -445,12 +463,32 @@ export function createChatController({
       });
       const grounding = assessAnswer(result.answer, chunks);
       const valueValidation = validateAnswerValues(result.answer, chunks);
+      const sourceResult = buildSources(result.answer, chunks, documents);
 
       if (!grounding.grounded || !valueValidation.valid) {
-        return documentAnswer(response, NOT_FOUND_ANSWER);
+        requestLogger?.warn('ai.answer_validation_failed', {
+          reasonCodes: [
+            ...(!grounding.grounded ? ['GROUNDING_FAILED'] : []),
+            ...(!valueValidation.valid ? ['EXACT_VALUE_FAILED'] : []),
+          ],
+          groundingCoverage: grounding.coverage,
+          unsupportedNumberCount: grounding.unsupportedNumbers?.length || 0,
+          unsupportedNamedTermCount: grounding.unsupportedCapitalizedTerms?.length || 0,
+          unsupportedValueCount: valueValidation.unsupportedValues?.length || 0,
+          citationComplete: sourceResult.mapping.complete,
+          contextChunkCount: chunks.length,
+          answerCharacters: result.answer.length,
+        });
+        return documentAnswer(response, UNVERIFIED_ANSWER);
       }
 
-      const sourceResult = buildSources(result.answer, chunks, documents);
+      requestLogger?.info('ai.answer_completed', {
+        mode: 'rag',
+        documentCount: documents.length,
+        contextChunkCount: chunks.length,
+        sourceCount: sourceResult.sources.length,
+        answerCharacters: result.answer.length,
+      });
       if (ragConfig.debug) logger.debug('RAG answer trace', {
         ...trace, generatedAnswer: result.answer, returnedSources: sourceResult.sources,
         validation: { grounding, values: valueValidation, citationComplete: sourceResult.mapping.complete },
@@ -464,6 +502,12 @@ export function createChatController({
       );
     } catch (error) {
       const mappedError = mapRetrievalError(error) || mapServiceError(error);
+      request.log?.error('ai.request_failed', {
+        mode: 'standard',
+        error,
+        mappedCode: mappedError?.code || null,
+        mappedStatus: mappedError?.status || 500,
+      });
 
       if (mappedError) {
         return errorResponse(
@@ -490,7 +534,8 @@ export function createStreamChatController({
   rerankCandidates = rerankHybridCandidates,
   buildContext = buildLLMContext,
   assessAnswer = assessGrounding,
-  logger = console,
+  calculateSpreadsheet = calculateSpreadsheetAnswer,
+  logger = defaultLogger,
 } = {}) {
   return async function streamChat(request, response, next) {
     const prompt = request.body?.prompt;
@@ -552,6 +597,22 @@ export function createStreamChatController({
     });
 
     try {
+      const requestLogger = request.log;
+      const calculated = calculateSpreadsheet(prompt.trim(), documents);
+      if (calculated) {
+        beginEventStream(response);
+        writeStreamEvent(response, { type: 'text', content: calculated.answer });
+        writeStreamEvent(response, { type: 'done', grounded: true,
+          sources: calculated.sources, calculation: calculated.calculation });
+        requestLogger?.info('ai.answer_completed', {
+          mode: 'deterministic_spreadsheet_stream',
+          calculationType: calculated.calculation?.type || null,
+          documentCount: documents.length,
+          sourceCount: calculated.sources?.length || 0,
+        });
+        response.end();
+        return undefined;
+      }
       const { chunks, trace, intent } = await retrieveSemanticContext(
         prompt.trim(),
         documentIds,
@@ -559,6 +620,13 @@ export function createStreamChatController({
         conversationHistory,
         { analyzeQuestion: aiService.analyzeQuestion?.bind(aiService), embedQuery, searchChunks, retrieveLexical, rerankCandidates, buildContext, logger },
       );
+
+      requestLogger?.info('ai.retrieval_completed', {
+        mode: 'stream',
+        intent,
+        documentCount: documents.length,
+        contextChunkCount: chunks.length,
+      });
 
       if (abortController.signal.aborted) return undefined;
 
@@ -569,6 +637,7 @@ export function createStreamChatController({
       if (chunks.length === 0) {
         beginEventStream(response);
         endControlledStream(response, NOT_FOUND_ANSWER);
+        requestLogger?.info('ai.answer_not_found', { reasonCode: 'NO_RELEVANT_CONTEXT' });
         return undefined;
       }
 
@@ -591,14 +660,38 @@ export function createStreamChatController({
 
       const grounding = assessAnswer(answer, chunks);
       const valueValidation = validateAnswerValues(answer, chunks);
+      const sourceResult = buildSources(answer, chunks, documents);
 
       if (!answer.trim() || !grounding.grounded || !valueValidation.valid) {
         // Replace streamed draft text when the final grounding check cannot
         // verify it. This keeps the completed answer document-only.
-        writeStreamEvent(response, { type: 'replace', content: NOT_FOUND_ANSWER });
-        writeStreamEvent(response, { type: 'done', grounded: false, sources: [] });
+        writeStreamEvent(response, { type: 'replace', content: UNVERIFIED_ANSWER });
+        writeStreamEvent(response, { type: 'done', grounded: false, sources: [],
+          reasonCode: 'ANSWER_VALIDATION_FAILED' });
+        requestLogger?.warn('ai.answer_validation_failed', {
+          reasonCodes: [
+            ...(!answer.trim() ? ['EMPTY_ANSWER'] : []),
+            ...(!grounding.grounded ? ['GROUNDING_FAILED'] : []),
+            ...(!valueValidation.valid ? ['EXACT_VALUE_FAILED'] : []),
+          ],
+          groundingCoverage: grounding.coverage,
+          unsupportedNumberCount: grounding.unsupportedNumbers?.length || 0,
+          unsupportedNamedTermCount: grounding.unsupportedCapitalizedTerms?.length || 0,
+          unsupportedValueCount: valueValidation.unsupportedValues?.length || 0,
+          citationComplete: sourceResult.mapping.complete,
+          contextChunkCount: chunks.length,
+          answerCharacters: answer.length,
+          generationTimeMs: Date.now() - generationStartedAt,
+        });
       } else {
-        const sourceResult = buildSources(answer, chunks, documents);
+        requestLogger?.info('ai.answer_completed', {
+          mode: 'rag_stream',
+          documentCount: documents.length,
+          contextChunkCount: chunks.length,
+          sourceCount: sourceResult.sources.length,
+          answerCharacters: answer.length,
+          generationTimeMs: Date.now() - generationStartedAt,
+        });
         if (ragConfig.debug) logger.debug('RAG streaming answer trace', {
           ...trace, generatedAnswer: answer, returnedSources: sourceResult.sources,
           validation: { grounding, values: valueValidation, citationComplete: sourceResult.mapping.complete },
@@ -617,11 +710,19 @@ export function createStreamChatController({
       return undefined;
     } catch (error) {
       if (abortController.signal.aborted || error?.name === 'AbortError') {
+        request.log?.info('ai.request_aborted', { mode: 'stream' });
         if (!response.writableEnded && !response.destroyed) response.end();
         return undefined;
       }
 
       const mappedError = mapRetrievalError(error) || mapServiceError(error);
+      request.log?.error('ai.request_failed', {
+        mode: 'stream',
+        error,
+        mappedCode: mappedError?.code || null,
+        mappedStatus: mappedError?.status || 500,
+        headersSent: response.headersSent,
+      });
 
       if (!response.headersSent) {
         if (mappedError) {

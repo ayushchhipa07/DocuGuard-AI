@@ -24,7 +24,11 @@ function exactCoverage(values, text) {
 
 function calculateQuerySignals(query, chunk) {
   const features = extractLexicalFeatures(query);
-  const metadata = [chunk.heading, chunk.section, chunk.subsection]
+  const metadata = [chunk.heading, chunk.section, chunk.subsection,
+    chunk.sheetName || chunk.source?.sheetName,
+    ...(Array.isArray(chunk.headers) ? chunk.headers.map((header) => (
+      typeof header === 'string' ? header : header?.value
+    )) : [])]
     .filter(Boolean)
     .join(' ');
   const exactValues = [...features.quotedPhrases, ...features.exactCandidates];

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import JSZip from 'jszip';
+import * as XLSX from 'xlsx';
 import { createApp } from '../src/app.js';
 import {
   clearDocumentRepository,
@@ -118,6 +119,14 @@ async function uploadFile(contents, filename, type) {
   });
 }
 
+function createSpreadsheet(bookType) {
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+    ['Product', 'Revenue'], ['Alpha', 1250], ['Beta', 1750],
+  ]), 'Sales');
+  return Buffer.from(XLSX.write(workbook, { type: 'buffer', bookType }));
+}
+
 before(async () => {
   server = createApp({
     processDocument: (file) => processUploadedDocument(file, {
@@ -199,6 +208,22 @@ test('extracts readable paragraph text from a DOCX document', async () => {
   assert.equal(indexCalls, 1);
 });
 
+test('accepts XLSX, XLS, and XLSM uploads through the existing document endpoint', async () => {
+  const types = [
+    ['xlsx', 'xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['xls', 'biff8', 'application/vnd.ms-excel'],
+    ['xlsm', 'xlsm', 'application/vnd.ms-excel.sheet.macroEnabled.12'],
+  ];
+  for (const [extension, bookType, mimeType] of types) {
+    const response = await uploadFile(createSpreadsheet(bookType), `sales.${extension}`, mimeType);
+    const body = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(body.document.format, extension);
+    assert.equal(body.document.sheetCount, 1);
+    assert.equal(getDocument(body.document.documentId).chunks[0].source.sheetName, 'Sales');
+  }
+});
+
 test('does not regenerate document embeddings during repository reads', async () => {
   const pdf = createTextPdf('Employees receive twelve casual leave days.');
   const response = await uploadFile(pdf, 'leave.pdf', 'application/pdf');
@@ -218,10 +243,12 @@ test('re-uploading identical content reuses its document and vector identity', a
   const first = await uploadFile(pdf, 'document.pdf', 'application/pdf');
   const second = await uploadFile(pdf, 'document.pdf', 'application/pdf');
   const firstDocument = (await first.json()).document;
-  const secondDocument = (await second.json()).document;
+  const secondBody = await second.json();
+  const secondDocument = secondBody.document;
 
   assert.equal(firstDocument.documentId, secondDocument.documentId);
-  assert.equal(indexCalls, 2);
+  assert.equal(secondBody.cached, true);
+  assert.equal(indexCalls, 1);
   assert.equal(getDocument(firstDocument.documentId).documentId, firstDocument.documentId);
 });
 
@@ -365,6 +392,23 @@ test('rejects a corrupted DOCX document safely', async () => {
   assert.equal((await response.json()).code, 'PARSE_FAILED');
 });
 
+test('rejects corrupted Excel containers and Excel MIME-extension mismatches safely', async () => {
+  const corrupted = await uploadFile(
+    Buffer.concat([Buffer.from('PK\u0003\u0004', 'binary'), Buffer.from('broken workbook')]),
+    'broken.xlsx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  const mismatched = await uploadFile(
+    createSpreadsheet('xlsx'),
+    'fake.xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  );
+  assert.equal(corrupted.status, 400);
+  assert.equal((await corrupted.json()).code, 'INVALID_DOCUMENT');
+  assert.equal(mismatched.status, 400);
+  assert.equal((await mismatched.json()).code, 'UNSUPPORTED_FILE_TYPE');
+});
+
 test('rejects files larger than the configured 5 MB limit', async () => {
   const oversizedPdf = Buffer.alloc(FIVE_MEGABYTES + 1);
   oversizedPdf.write('%PDF-1.4');
@@ -399,7 +443,7 @@ test('distinguishes an image-only or unreadable PDF from missing answer context'
   assert.deepEqual(body, {
     success: false,
     code: 'SCANNED_PDF',
-    message: 'This PDF appears to contain scanned or image-based content and could not be read as text',
+    message: 'This PDF looks scanned or image-only. Use OCR or save it as a searchable PDF, then upload it again.',
   });
 });
 

@@ -1,8 +1,9 @@
 import { aiConfig, documentInsightConfig } from '../config/env.js';
 import { extractClaimValues } from './answerValidationService.js';
 import { generateDocumentInsightBatch, synthesizeDocumentInsights } from './aiService.js';
+import { sourceFromChunk } from './sourceMetadata.js';
 
-export const DOCUMENT_INSIGHT_VERSION = '1';
+export const DOCUMENT_INSIGHT_VERSION = '2';
 export const DOCUMENT_INSIGHT_ERROR_CODES = Object.freeze({
   INVALID_OUTPUT: 'INVALID_INSIGHT_OUTPUT',
   INVALID_SOURCE: 'INVALID_INSIGHT_SOURCE',
@@ -30,12 +31,129 @@ export function createInsightBatches(chunks, config = documentInsightConfig) {
 }
 
 function sourceFor(chunk) {
-  return { documentId: chunk.documentId, chunkId: chunk.chunkId, filename: chunk.filename,
-    page: chunk.source?.page ?? null, heading: chunk.heading || null, section: chunk.section || null,
-    subsection: chunk.subsection || null, excerpt: String(chunk.text || '').slice(0, 240) };
+  return sourceFromChunk(chunk, {}, 240);
 }
 
 function normalize(value) { return String(value || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+function formatAggregate(value, type, example = '') {
+  if (!Number.isFinite(value)) return '';
+  if (type === 'percentage') return `${Number((value * 100).toFixed(4))}%`;
+  const number = Number(value.toFixed(8)).toLocaleString('en-US', { maximumFractionDigits: 8 });
+  if (type === 'currency') {
+    const symbol = String(example).match(/\p{Sc}/u)?.[0] || '';
+    return `${symbol}${number}`;
+  }
+  return number;
+}
+
+function sourcesForSpreadsheetColumn(document, sheetName, columnName) {
+  return document.chunks
+    .filter((chunk) => (chunk.sheetName || chunk.source?.sheetName) === sheetName)
+    .slice(0, 8)
+    .map((chunk) => ({
+      ...sourceFromChunk(chunk, document, 240),
+      columnStart: columnName,
+      columnEnd: columnName,
+    }));
+}
+
+export function generateSpreadsheetInsights(document) {
+  const sheets = document.spreadsheet?.sheets || [];
+  const firstChunks = sheets.flatMap((sheet) => document.chunks
+    .filter((chunk) => (chunk.sheetName || chunk.source?.sheetName) === sheet.name)
+    .slice(0, 1));
+  const summarySources = firstChunks.map((chunk) => sourceFromChunk(chunk, document, 240));
+  const totalRows = sheets.reduce((sum, sheet) => sum + sheet.regions.reduce(
+    (sheetSum, region) => sheetSum + region.rows.length, 0,
+  ), 0);
+  const importantValues = [];
+  const importantDates = [];
+
+  for (const sheet of sheets) {
+    for (const region of sheet.regions || []) {
+      const headers = new Map(region.headers.map((header) => [header.column, header]));
+      const columns = new Map();
+      for (const row of region.rows || []) {
+        for (const cell of row.cells) {
+          if (!columns.has(cell.column)) columns.set(cell.column, []);
+          columns.get(cell.column).push({ cell, row });
+        }
+      }
+      for (const [column, entries] of columns) {
+        const header = headers.get(column);
+        if (!header) continue;
+        const numericEntries = entries.filter(({ cell }) => ['number', 'currency', 'percentage'].includes(cell.valueType)
+          && Number.isFinite(cell.rawValue));
+        const detailEntries = numericEntries.filter(({ row, cell }) => {
+          const labels = row.cells.map((candidate) => normalize(candidate.displayValue));
+          const aggregateLabel = labels.some((label) => ['total', 'grand total', 'subtotal'].includes(label));
+          const aggregateFormula = /^=(?:SUM|SUBTOTAL|AGGREGATE|AVERAGE|COUNT|MIN|MAX)\s*\(/iu.test(cell.formula || '');
+          return !aggregateLabel && !aggregateFormula;
+        });
+        const numeric = detailEntries.length ? detailEntries.map(({ cell }) => cell)
+          : numericEntries.map(({ cell }) => cell);
+        if (numeric.length) {
+          const values = numeric.map((cell) => cell.rawValue);
+          const type = numeric[0].valueType;
+          const total = values.reduce((sum, value) => sum + value, 0);
+          const minimum = values.reduce((result, value) => Math.min(result, value), Infinity);
+          const maximum = values.reduce((result, value) => Math.max(result, value), -Infinity);
+          importantValues.push({
+            label: `${sheet.name} — ${header.value}`,
+            value: `Total ${formatAggregate(total, type, numeric[0].displayValue)}; average ${formatAggregate(total / values.length, type, numeric[0].displayValue)}`,
+            context: `${values.length} values; minimum ${formatAggregate(minimum, type, numeric[0].displayValue)}; maximum ${formatAggregate(maximum, type, numeric[0].displayValue)}`,
+            status: 'OK',
+            sources: sourcesForSpreadsheetColumn(document, sheet.name, header.columnName),
+          });
+        }
+        const dates = entries.map(({ cell }) => cell).filter((cell) => cell.valueType === 'date' && cell.rawValue)
+          .map((cell) => ({ ...cell, time: Date.parse(cell.rawValue) }))
+          .filter((cell) => Number.isFinite(cell.time)).sort((a, b) => a.time - b.time);
+        if (dates.length) {
+          importantDates.push({
+            label: `${sheet.name} — ${header.value}`,
+            value: dates.length === 1 ? dates[0].displayValue
+              : `${dates[0].displayValue} to ${dates.at(-1).displayValue}`,
+            context: `${dates.length} date values`,
+            status: 'OK',
+            sources: sourcesForSpreadsheetColumn(document, sheet.name, header.columnName),
+          });
+        }
+      }
+    }
+  }
+
+  return {
+    version: DOCUMENT_INSIGHT_VERSION,
+    documentId: document.documentId,
+    documentHash: document.documentId,
+    generatedAt: new Date().toISOString(),
+    summary: `${document.filename} contains ${sheets.length} worksheet${sheets.length === 1 ? '' : 's'}, ${totalRows} data row${totalRows === 1 ? '' : 's'}, and ${document.spreadsheet.populatedCellCount} populated cells. Sheets: ${sheets.map((sheet) => sheet.name).join(', ')}.`,
+    summarySources,
+    keyFacts: [
+      { label: 'Worksheets', value: String(sheets.length), context: sheets.map((sheet) => sheet.name).join(', '), status: 'OK', sources: summarySources },
+      { label: 'Data rows', value: String(totalRows), context: 'Across detected spreadsheet regions', status: 'OK', sources: summarySources },
+    ],
+    importantDates: importantDates.slice(0, 20),
+    importantValues: importantValues.slice(0, 20),
+    conditions: [],
+    importantSections: sheets.map((sheet) => ({
+      title: sheet.name,
+      reason: `${sheet.regions.length} region${sheet.regions.length === 1 ? '' : 's'}, ${sheet.rowCount} used rows, ${sheet.columnCount} used columns`,
+      sources: document.chunks.filter((chunk) => (chunk.sheetName || chunk.source?.sheetName) === sheet.name)
+        .slice(0, 1).map((chunk) => sourceFromChunk(chunk, document, 240)),
+    })),
+    metadata: {
+      model: 'deterministic-spreadsheet-insights',
+      chunksProcessed: document.chunks.length,
+      batches: 0,
+      llmCalls: 0,
+      approximateInputTokens: 0,
+      outputTokens: 0,
+    },
+  };
+}
 
 function validateAndMap(raw, chunks) {
   const byId = new Map(chunks.map((chunk) => [chunk.chunkId, chunk]));
@@ -100,6 +218,7 @@ export function createDocumentInsightService({ analyzeBatch = generateDocumentIn
     if (!document?.documentId || !Array.isArray(document.chunks) || !document.chunks.length) {
       throw new DocumentInsightError(DOCUMENT_INSIGHT_ERROR_CODES.INVALID_OUTPUT, 'The document has no extracted content to analyze');
     }
+    if (document.spreadsheet?.sheets?.length) return generateSpreadsheetInsights(document);
     const documentChunks = document.chunks.map((chunk) => ({ ...chunk, filename: document.filename }));
     const batches = createInsightBatches(documentChunks, config);
     const batchResults = [];

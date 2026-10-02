@@ -29,10 +29,10 @@ export function handleUnexpectedError(error, request, response, next) {
     );
   }
 
-  console.error('Unhandled API error', {
-    name: error?.name || 'Error',
-    code: error?.code || null,
-    status: error?.status || 500,
+  request.log?.error('api.unhandled_error', {
+    errorName: error?.name || 'Error',
+    errorCode: error?.code || null,
+    errorStatus: error?.status || 500,
     method: request.method,
     path: request.path,
   });

@@ -1,4 +1,5 @@
 import { Fragment } from 'react';
+import { extractLabeledFacts } from '../utils/messageFormatting.js';
 
 function InlineText({ text }) {
   const parts = String(text).split(/(\*\*[^*\n]+\*\*|\*[^*\n]+\*|`[^`\n]+`)/g);
@@ -18,10 +19,17 @@ function cells(line) {
   return line.trim().replace(/^\||\|$/g, '').split('|').map((cell) => cell.trim());
 }
 
-export function SafeMessageContent({ content }) {
+export function SafeMessageContent({ content, enhanceStructuredContent = false }) {
   const lines = String(content).split('\n'); const blocks = [];
   let list = null; let paragraph = [];
-  const flushParagraph = () => { if (paragraph.length) blocks.push({ type: 'p', text: paragraph.join(' ') }); paragraph = []; };
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      const text = paragraph.join(' ');
+      const labeledFacts = enhanceStructuredContent ? extractLabeledFacts(text) : null;
+      blocks.push(labeledFacts ? { type: 'facts', ...labeledFacts } : { type: 'p', text });
+    }
+    paragraph = [];
+  };
   const flushList = () => { if (list) blocks.push(list); list = null; };
 
   for (let index = 0; index < lines.length; index += 1) {
@@ -55,6 +63,7 @@ export function SafeMessageContent({ content }) {
     if (block.type === 'quote') return <blockquote key={index}><InlineText text={block.text} /></blockquote>;
     if (block.type === 'code') return <pre key={index}><code data-language={block.language || undefined}>{block.text}</code></pre>;
     if (block.type === 'table') return <div className="message-table-wrap" key={index}><table><thead><tr>{block.headers.map((value, i) => <th key={i}><InlineText text={value} /></th>)}</tr></thead><tbody>{block.rows.map((row, r) => <tr key={r}>{row.map((value, c) => <td key={c}><InlineText text={value} /></td>)}</tr>)}</tbody></table></div>;
+    if (block.type === 'facts') return <div className="message-facts" key={index}>{block.intro ? <p className="message-facts__intro"><InlineText text={block.intro} /></p> : null}<dl>{block.facts.map((fact, factIndex) => <div className="message-facts__row" key={`${fact.label}-${factIndex}`}><dt><InlineText text={fact.label} /></dt><dd><InlineText text={fact.value} /></dd></div>)}</dl></div>;
     const Tag = block.type; return <Tag key={index}>{block.items.map((item, i) => <li key={i}><InlineText text={item} /></li>)}</Tag>;
   })}</div>;
 }

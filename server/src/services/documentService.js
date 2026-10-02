@@ -1,18 +1,24 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { documentConfig, embeddingConfig } from '../config/env.js';
-import { hasZipSignature, parseDocx } from '../parsers/docxParser.js';
-import { hasPdfSignature, parsePdf } from '../parsers/pdfParser.js';
+import { extractDocument, hasDocumentSignature } from '../parsers/documentExtractor.js';
+import {
+  SPREADSHEET_PARSE_ERROR_CODES,
+  SpreadsheetParseError,
+} from '../parsers/excelParser.js';
 import { chunkDocument } from './documentChunker.js';
 import { detectDocumentStructure } from './documentStructureService.js';
+import {
+  DOCUMENT_FORMATS,
+  SUPPORTED_DOCUMENT_LABEL,
+  getSupportedDocumentFormat,
+  isSpreadsheetFormat,
+} from './documentFormats.js';
 import { embedDocumentChunks } from './embeddingService.js';
 import { normalizeExtractedText } from './textNormalizer.js';
 import { upsertDocumentChunks } from './vectorStoreService.js';
 
-export const DOCUMENT_FORMATS = Object.freeze({
-  PDF: 'pdf',
-  DOCX: 'docx',
-});
+export { DOCUMENT_FORMATS } from './documentFormats.js';
 
 export const DOCUMENT_ERROR_CODES = Object.freeze({
   INVALID_DOCUMENT: 'INVALID_DOCUMENT',
@@ -20,6 +26,7 @@ export const DOCUMENT_ERROR_CODES = Object.freeze({
   EMPTY_DOCUMENT: 'EMPTY_DOCUMENT',
   SCANNED_PDF: 'SCANNED_PDF',
   EXTRACTED_TEXT_TOO_LARGE: 'EXTRACTED_TEXT_TOO_LARGE',
+  SPREADSHEET_LIMIT_EXCEEDED: 'SPREADSHEET_LIMIT_EXCEEDED',
   EMBEDDING_FAILED: 'EMBEDDING_FAILED',
   VECTOR_INDEX_FAILED: 'VECTOR_INDEX_FAILED',
 });
@@ -47,30 +54,36 @@ export function sanitizeFilename(originalName, fallbackExtension = '') {
   return `${stem || 'document'}${extension}`;
 }
 
-function getDocumentFormat(file) {
-  const extension = path.extname(file.originalname).toLowerCase();
-
-  if (extension === '.pdf' && file.mimetype === 'application/pdf') {
-    return DOCUMENT_FORMATS.PDF;
+export function identifyUploadedDocument(file) {
+  if (!file?.buffer?.length) {
+    throw new DocumentServiceError(
+      DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
+      'The uploaded document is empty or invalid',
+    );
   }
-
-  if (
-    extension === '.docx' &&
-    file.mimetype ===
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-  ) {
-    return DOCUMENT_FORMATS.DOCX;
+  const format = getSupportedDocumentFormat(file.originalname, file.mimetype);
+  if (!format) {
+    throw new DocumentServiceError(
+      DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
+      `The uploaded file type does not match a supported ${SUPPORTED_DOCUMENT_LABEL} document`,
+    );
   }
-
-  throw new DocumentServiceError(
-    DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
-    'The uploaded file type does not match a supported PDF or DOCX document',
-  );
+  if (!hasDocumentSignature(format, file.buffer)) {
+    throw new DocumentServiceError(
+      DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
+      `Uploaded file is not a valid ${format.toUpperCase()} document`,
+    );
+  }
+  return {
+    format,
+    documentId: createHash('sha256').update(file.buffer).digest('hex'),
+  };
 }
 
 function normalizeSections(sections) {
   return (sections || [])
     .map((section) => ({
+      ...section,
       text: normalizeExtractedText(section?.text),
       page: Number.isInteger(section?.page) ? section.page : null,
       heading: section?.heading || null,
@@ -88,32 +101,29 @@ export async function processUploadedDocument(
     indexChunks = upsertDocumentChunks,
   } = {},
 ) {
-  if (!file?.buffer?.length) {
-    throw new DocumentServiceError(
-      DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
-      'The uploaded document is empty or invalid',
-    );
-  }
-
-  const format = getDocumentFormat(file);
-  const parser = format === DOCUMENT_FORMATS.PDF ? parsePdf : parseDocx;
-  const hasValidSignature =
-    format === DOCUMENT_FORMATS.PDF
-      ? hasPdfSignature(file.buffer)
-      : hasZipSignature(file.buffer);
-
-  if (!hasValidSignature) {
-    throw new DocumentServiceError(
-      DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
-      `Uploaded file is not a valid ${format.toUpperCase()} document`,
-    );
-  }
+  const { format, documentId } = identifyUploadedDocument(file);
 
   let parsedDocument;
 
   try {
-    parsedDocument = await parser(file.buffer);
+    parsedDocument = await extractDocument(format, file.buffer);
   } catch (error) {
+    if (error instanceof SpreadsheetParseError
+      && error.code === SPREADSHEET_PARSE_ERROR_CODES.LIMIT_EXCEEDED) {
+      throw new DocumentServiceError(
+        DOCUMENT_ERROR_CODES.SPREADSHEET_LIMIT_EXCEEDED,
+        error.message,
+        { cause: error },
+      );
+    }
+    if (error instanceof SpreadsheetParseError
+      && error.code === SPREADSHEET_PARSE_ERROR_CODES.INVALID_CONTAINER) {
+      throw new DocumentServiceError(
+        DOCUMENT_ERROR_CODES.INVALID_DOCUMENT,
+        `Uploaded file is not a valid ${format.toUpperCase()} document`,
+        { cause: error },
+      );
+    }
     throw new DocumentServiceError(
       DOCUMENT_ERROR_CODES.PARSE_FAILED,
       `Unable to extract text from the ${format.toUpperCase()} document`,
@@ -128,7 +138,7 @@ export async function processUploadedDocument(
     if (format === DOCUMENT_FORMATS.PDF && parsedDocument.pageCount > 0) {
       throw new DocumentServiceError(
         DOCUMENT_ERROR_CODES.SCANNED_PDF,
-        'This PDF appears to contain scanned or image-based content and could not be read as text',
+        'This PDF looks scanned or image-only. Use OCR or save it as a searchable PDF, then upload it again.',
       );
     }
 
@@ -147,17 +157,18 @@ export async function processUploadedDocument(
 
   // A content-derived ID makes ingestion retries and re-uploads idempotent.
   // Future authenticated workspaces can namespace this digest with workspaceId.
-  const documentId = createHash('sha256').update(file.buffer).digest('hex');
   const filename = sanitizeFilename(file.originalname, `.${format}`);
-  const structuredSections = detectDocumentStructure(sections, {
-    title: path.basename(filename, path.extname(filename)),
-  });
+  const title = path.basename(filename, path.extname(filename));
+  const structuredSections = isSpreadsheetFormat(format)
+    ? sections.map((section) => ({ ...section, documentTitle: title }))
+    : detectDocumentStructure(sections, { title });
   const chunks = chunkDocument({
     documentId,
     sections: structuredSections,
     chunkSize: documentConfig.chunkSize,
     overlap: documentConfig.chunkOverlap,
     sourceType: format,
+    filename,
   });
   let embeddedChunks;
 
@@ -178,7 +189,7 @@ export async function processUploadedDocument(
       documentId,
       chunks: embeddedChunks,
       embeddings: embeddedChunks.map((chunk) => chunk.embedding),
-      metadata: { filename },
+      metadata: { filename, format },
     });
   } catch (error) {
     throw new DocumentServiceError(
@@ -202,11 +213,14 @@ export async function processUploadedDocument(
   return {
     documentId,
     filename,
-    size: file.size,
+    size: file.size || file.buffer.length,
     format,
     mimeType: file.mimetype,
     characterCount: text.length,
     pageCount: parsedDocument.pageCount,
+    sheetCount: parsedDocument.sheetCount ?? null,
+    hasMacros: parsedDocument.hasMacros ?? false,
+    ...(parsedDocument.spreadsheet ? { spreadsheet: parsedDocument.spreadsheet } : {}),
     chunkCount: storedChunks.length,
     chunks: storedChunks,
     embeddingModel: embeddingConfig.model,
@@ -226,6 +240,7 @@ export function toPublicDocument(document) {
     mimeType: document.mimeType,
     characterCount: document.characterCount,
     pageCount: document.pageCount,
+    sheetCount: document.sheetCount ?? null,
     chunkCount: document.chunkCount,
     embeddingsReady:
       document.embeddedChunkCount === document.chunkCount

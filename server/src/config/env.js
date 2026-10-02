@@ -49,6 +49,14 @@ function readBoolean(name, value, fallback = false) {
   throw new Error(`${name} must be either true or false.`);
 }
 
+function readLogLevel(value) {
+  const level = String(value || 'info').toLowerCase();
+  if (!['debug', 'info', 'warn', 'error'].includes(level)) {
+    throw new Error('LOG_LEVEL must be one of debug, info, warn, or error.');
+  }
+  return level;
+}
+
 export function isApiKeyConfigured(value) {
   if (typeof value !== 'string' || value.trim() === '') {
     return false;
@@ -68,6 +76,20 @@ export const serverConfig = Object.freeze({
   nodeEnv: process.env.NODE_ENV || 'development',
   host: process.env.HOST || '0.0.0.0',
   port: readPort(process.env.PORT),
+});
+
+export const loggingConfig = Object.freeze({
+  level: readLogLevel(process.env.LOG_LEVEL),
+  directory: process.env.LOG_DIRECTORY
+    || fileURLToPath(new URL('../../logs', import.meta.url)),
+  fileEnabled: readBoolean('LOG_TO_FILE', process.env.LOG_TO_FILE, true),
+  consoleEnabled: readBoolean('LOG_TO_CONSOLE', process.env.LOG_TO_CONSOLE, true),
+  maxFileSizeBytes: readInteger(
+    'LOG_MAX_FILE_SIZE_MB', process.env.LOG_MAX_FILE_SIZE_MB, 20, { min: 1, max: 1_024 },
+  ) * 1024 * 1024,
+  retentionDays: readInteger(
+    'LOG_RETENTION_DAYS', process.env.LOG_RETENTION_DAYS, 14, { min: 1, max: 365 },
+  ),
 });
 
 export const aiConfig = Object.freeze({
@@ -330,6 +352,34 @@ export const documentConfig = Object.freeze({
     1_000_000,
     { min: 10_000, max: 10_000_000 },
   ),
+  maxExcelSheets: readInteger(
+    'EXCEL_MAX_SHEETS', process.env.EXCEL_MAX_SHEETS, 50,
+    { min: 1, max: 250 },
+  ),
+  maxExcelRowsPerSheet: readInteger(
+    'EXCEL_MAX_ROWS_PER_SHEET', process.env.EXCEL_MAX_ROWS_PER_SHEET, 50_000,
+    { min: 100, max: 250_000 },
+  ),
+  maxExcelColumnsPerSheet: readInteger(
+    'EXCEL_MAX_COLUMNS_PER_SHEET', process.env.EXCEL_MAX_COLUMNS_PER_SHEET, 256,
+    { min: 10, max: 16_384 },
+  ),
+  maxExcelCells: readInteger(
+    'EXCEL_MAX_CELLS', process.env.EXCEL_MAX_CELLS, 500_000,
+    { min: 1_000, max: 5_000_000 },
+  ),
+  maxExcelZipEntries: readInteger(
+    'EXCEL_MAX_ZIP_ENTRIES', process.env.EXCEL_MAX_ZIP_ENTRIES, 10_000,
+    { min: 100, max: 50_000 },
+  ),
+  maxExcelUncompressedMb: readInteger(
+    'EXCEL_MAX_UNCOMPRESSED_MB', process.env.EXCEL_MAX_UNCOMPRESSED_MB, 50,
+    { min: 5, max: 250 },
+  ),
+  maxExcelFormulaLength: readInteger(
+    'EXCEL_MAX_FORMULA_LENGTH', process.env.EXCEL_MAX_FORMULA_LENGTH, 2_000,
+    { min: 100, max: 10_000 },
+  ),
 });
 
 export const documentInsightConfig = Object.freeze({
@@ -342,6 +392,7 @@ export const structuredExtractionConfig = Object.freeze({
   maxChunksPerBatch: readInteger('STRUCTURED_EXTRACTION_MAX_CHUNKS_PER_BATCH', process.env.STRUCTURED_EXTRACTION_MAX_CHUNKS_PER_BATCH, 6, { min: 1, max: 20 }),
   maxContextTokens: readInteger('STRUCTURED_EXTRACTION_MAX_CONTEXT_TOKENS', process.env.STRUCTURED_EXTRACTION_MAX_CONTEXT_TOKENS, 4_000, { min: 500, max: 20_000 }),
   maxOutputTokens: readInteger('STRUCTURED_EXTRACTION_MAX_OUTPUT_TOKENS', process.env.STRUCTURED_EXTRACTION_MAX_OUTPUT_TOKENS, 1_500, { min: 300, max: 4_000 }),
+  maxSpreadsheetRecords: readInteger('STRUCTURED_EXTRACTION_MAX_SPREADSHEET_RECORDS', process.env.STRUCTURED_EXTRACTION_MAX_SPREADSHEET_RECORDS, 5_000, { min: 100, max: 25_000 }),
 });
 
 export const documentComparisonConfig = Object.freeze({

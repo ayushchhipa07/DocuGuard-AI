@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { streamDocumentQuestion } from '../services/aiApi.js';
-import { deleteDocument, generateDocumentInsights, uploadDocument } from '../services/documentApi.js';
+import {
+  analyzeDocumentChanges,
+  compareDocuments,
+  deleteDocument,
+  extractStructuredData,
+  generateDocumentInsights,
+  uploadDocument,
+} from '../services/documentApi.js';
 import { getApiHealth } from '../services/healthApi.js';
 import {
   getFileExtension,
@@ -11,6 +18,7 @@ import { updateMessage } from '../utils/chatMessages.js';
 
 const MAX_CONVERSATION_MESSAGES = 6;
 const MAX_WORKSPACE_DOCUMENTS = 10;
+const UPLOAD_ERROR_TIMEOUT_MS = 10_000;
 const LEGACY_WORKSPACE_STORAGE_KEYS = [
   'docuguard.workspace.documents.v1',
   'docuguard.workspace.activeDocument.v1',
@@ -63,9 +71,34 @@ export function useDocumentAssistant() {
   const [messages, setMessages] = useState([]);
   const [isAnswering, setIsAnswering] = useState(false);
   const [chatError, setChatError] = useState('');
+  const [comparison, setComparison] = useState({ status: 'idle', result: null, error: '' });
+  const [impact, setImpact] = useState({ status: 'idle', result: null, error: '' });
   const uploadControllersRef = useRef(new Map());
   const chatControllerRef = useRef(null);
   const insightControllersRef = useRef(new Map());
+  const extractionControllersRef = useRef(new Map());
+  const comparisonControllerRef = useRef(null);
+  const impactControllerRef = useRef(null);
+  const uploadErrorTimerRef = useRef(null);
+
+  const dismissUploadError = useCallback(() => {
+    if (uploadErrorTimerRef.current !== null) {
+      globalThis.clearTimeout(uploadErrorTimerRef.current);
+      uploadErrorTimerRef.current = null;
+    }
+    setUploadError('');
+  }, []);
+
+  const showUploadError = useCallback((message) => {
+    if (uploadErrorTimerRef.current !== null) {
+      globalThis.clearTimeout(uploadErrorTimerRef.current);
+    }
+    setUploadError(message);
+    uploadErrorTimerRef.current = globalThis.setTimeout(() => {
+      setUploadError('');
+      uploadErrorTimerRef.current = null;
+    }, UPLOAD_ERROR_TIMEOUT_MS);
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -91,6 +124,12 @@ export function useDocumentAssistant() {
       controller.abort();
     }
     for (const controller of insightControllersRef.current.values()) controller.abort();
+    for (const controller of extractionControllersRef.current.values()) controller.abort();
+    comparisonControllerRef.current?.abort();
+    impactControllerRef.current?.abort();
+    if (uploadErrorTimerRef.current !== null) {
+      globalThis.clearTimeout(uploadErrorTimerRef.current);
+    }
   }, []);
 
   const requestInsights = useCallback(async (documentId) => {
@@ -108,13 +147,66 @@ export function useDocumentAssistant() {
         if (error.code === 'DOCUMENT_NOT_FOUND') {
           setDocuments((current) => current.filter((document) => document.documentId !== documentId));
           setActiveDocumentId((current) => current === documentId ? null : current);
-          setUploadError('This temporary document expired. Please upload it again to generate insights.');
+          showUploadError('This temporary document expired. Please upload it again to generate insights.');
         } else {
           setDocuments((current) => current.map((document) => document.documentId === documentId
             ? { ...document, insightsStatus: 'failed', insightsError: error.message || 'Insights could not be generated.' } : document));
         }
       }
     } finally { insightControllersRef.current.delete(documentId); }
+  }, [showUploadError]);
+
+  const requestExtraction = useCallback(async (documentId) => {
+    if (!documentId || extractionControllersRef.current.has(documentId)) return;
+    const controller = new AbortController();
+    extractionControllersRef.current.set(documentId, controller);
+    setDocuments((current) => current.map((document) => document.documentId === documentId
+      ? { ...document, extractionStatus: 'generating', extractionError: '' } : document));
+    try {
+      const extraction = await extractStructuredData(documentId, { signal: controller.signal });
+      setDocuments((current) => current.map((document) => document.documentId === documentId
+        ? { ...document, extraction, extractionStatus: 'ready', extractionError: '' } : document));
+    } catch (error) {
+      if (error.name !== 'AbortError') {
+        setDocuments((current) => current.map((document) => document.documentId === documentId
+          ? { ...document, extractionStatus: 'failed', extractionError: error.message || 'Structured extraction could not be completed.' }
+          : document));
+      }
+    } finally {
+      extractionControllersRef.current.delete(documentId);
+    }
+  }, []);
+
+  const requestComparison = useCallback(async (documentAId, documentBId) => {
+    comparisonControllerRef.current?.abort();
+    const controller = new AbortController();
+    comparisonControllerRef.current = controller;
+    setComparison({ status: 'loading', result: null, error: '' });
+    try {
+      const result = await compareDocuments(documentAId, documentBId, { signal: controller.signal });
+      setComparison({ status: 'ready', result, error: '' });
+    } catch (error) {
+      if (error.name !== 'AbortError') setComparison({ status: 'failed', result: null,
+        error: error.message || 'The documents could not be compared.' });
+    } finally {
+      if (comparisonControllerRef.current === controller) comparisonControllerRef.current = null;
+    }
+  }, []);
+
+  const requestImpact = useCallback(async (documentAId, documentBId) => {
+    impactControllerRef.current?.abort();
+    const controller = new AbortController();
+    impactControllerRef.current = controller;
+    setImpact({ status: 'loading', result: null, error: '' });
+    try {
+      const result = await analyzeDocumentChanges(documentAId, documentBId, { signal: controller.signal });
+      setImpact({ status: 'ready', result, error: '' });
+    } catch (error) {
+      if (error.name !== 'AbortError') setImpact({ status: 'failed', result: null,
+        error: error.message || 'Change impact could not be analyzed.' });
+    } finally {
+      if (impactControllerRef.current === controller) impactControllerRef.current = null;
+    }
   }, []);
 
   useEffect(() => {
@@ -134,24 +226,19 @@ export function useDocumentAssistant() {
       return;
     }
 
-    setUploadError('');
+    dismissUploadError();
     const remainingSlots = Math.max(0, MAX_WORKSPACE_DOCUMENTS - documents.length);
     const acceptedFiles = files.slice(0, remainingSlots);
 
     if (acceptedFiles.length < files.length) {
-      setUploadError(`A workspace can contain up to ${MAX_WORKSPACE_DOCUMENTS} documents.`);
+      showUploadError(`A workspace can contain up to ${MAX_WORKSPACE_DOCUMENTS} documents.`);
     }
 
     for (const file of acceptedFiles) {
       const validationError = validateDocument(file);
 
       if (validationError) {
-        const failedDocument = {
-          ...createPendingDocument(file),
-          status: 'failed',
-          error: validationError,
-        };
-        setDocuments((current) => [...current, failedDocument]);
+        showUploadError(validationError);
         continue;
       }
 
@@ -176,7 +263,7 @@ export function useDocumentAssistant() {
           setDocuments((current) =>
             current.map((document) =>
               document.localId === pendingDocument.localId
-                ? { ...document, ...processedDocument, status: 'ready', error: '', insightsStatus: 'idle' }
+                ? { ...document, ...processedDocument, status: 'ready', error: '', insightsStatus: 'idle', extractionStatus: 'idle' }
                 : document,
             ),
           );
@@ -184,18 +271,15 @@ export function useDocumentAssistant() {
         })
         .catch((error) => {
           if (error.name !== 'AbortError') {
-            setDocuments((current) =>
-              current.map((document) =>
-                document.localId === pendingDocument.localId
-                  ? { ...document, status: 'failed', error: toFriendlyDocumentError(error) }
-                  : document,
-              ),
-            );
+            setDocuments((current) => current.filter((document) => (
+              document.localId !== pendingDocument.localId
+            )));
+            showUploadError(toFriendlyDocumentError(error));
           }
         })
         .finally(() => uploadControllersRef.current.delete(pendingDocument.localId));
     }
-  }, [documents.length]);
+  }, [dismissUploadError, documents.length, showUploadError]);
 
   const removeDocument = useCallback((localId) => {
     const target = documents.find((document) => document.localId === localId);
@@ -208,6 +292,10 @@ export function useDocumentAssistant() {
     uploadControllersRef.current.delete(localId);
     if (target.documentId) {
       deleteDocument(target.documentId).catch(() => undefined);
+      insightControllersRef.current.get(target.documentId)?.abort();
+      insightControllersRef.current.delete(target.documentId);
+      extractionControllersRef.current.get(target.documentId)?.abort();
+      extractionControllersRef.current.delete(target.documentId);
     }
 
     const remaining = documents.filter((document) => document.localId !== localId);
@@ -222,7 +310,13 @@ export function useDocumentAssistant() {
       setMessages([]);
       setIsAnswering(false);
     }
-  }, [activeDocumentId, documents]);
+    if ([comparison.result?.documentA?.documentId, comparison.result?.documentB?.documentId].includes(target.documentId)) {
+      setComparison({ status: 'idle', result: null, error: '' });
+    }
+    if ([impact.result?.documentA?.documentId, impact.result?.documentB?.documentId].includes(target.documentId)) {
+      setImpact({ status: 'idle', result: null, error: '' });
+    }
+  }, [activeDocumentId, comparison.result, documents, impact.result]);
 
   const sendQuestion = useCallback(async (question) => {
     const prompt = question.trim();
@@ -362,6 +456,7 @@ export function useDocumentAssistant() {
     documents,
     activeDocumentId,
     uploadError,
+    dismissUploadError,
     messages,
     isAnswering,
     chatError,
@@ -372,6 +467,11 @@ export function useDocumentAssistant() {
     selectDocument: setActiveDocumentId,
     activeDocument: documents.find((document) => document.documentId === activeDocumentId) || null,
     requestInsights,
+    requestExtraction,
+    comparison,
+    impact,
+    requestComparison,
+    requestImpact,
     sendQuestion,
     stopAnswering,
   };

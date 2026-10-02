@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import { createStreamChatController } from '../src/controllers/aiController.js';
 import { AI_ERROR_CODES, AiServiceError } from '../src/services/aiService.js';
-import { NOT_FOUND_ANSWER } from '../src/services/groundingService.js';
+import { NOT_FOUND_ANSWER, UNVERIFIED_ANSWER } from '../src/services/groundingService.js';
 
 const storedDocument = {
   documentId: 'document-123',
@@ -133,6 +133,25 @@ test('returns the controlled not-found answer without starting answer generation
   assert.deepEqual(parseEvents(response), [
     { type: 'text', content: NOT_FOUND_ANSWER },
     { type: 'done', grounded: false, sources: [] },
+  ]);
+});
+
+test('reports a distinct validation result instead of claiming no context was found', async () => {
+  const controller = createController({
+    assessAnswer: () => ({ grounded: false, coverage: 0.2, unsupportedNumbers: [], unsupportedCapitalizedTerms: [] }),
+    aiService: { async *streamResponse() { yield 'Unverified draft'; } },
+  });
+  const response = new StreamResponse();
+  await controller(
+    createRequest({ prompt: 'Question', documentIds: ['document-123'] }),
+    response,
+    assert.fail,
+  );
+
+  const events = parseEvents(response);
+  assert.deepEqual(events.slice(-2), [
+    { type: 'replace', content: UNVERIFIED_ANSWER },
+    { type: 'done', grounded: false, sources: [], reasonCode: 'ANSWER_VALIDATION_FAILED' },
   ]);
 });
 

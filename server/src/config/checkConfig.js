@@ -8,12 +8,18 @@ import {
   serverConfig,
   structuredExtractionConfig,
   documentComparisonConfig,
+  loggingConfig,
 } from './env.js';
 
 const safeConfiguration = {
   environment: serverConfig.nodeEnv,
   host: serverConfig.host,
   port: serverConfig.port,
+  logLevel: loggingConfig.level,
+  logToFile: loggingConfig.fileEnabled,
+  logToConsole: loggingConfig.consoleEnabled,
+  logMaxFileSizeBytes: loggingConfig.maxFileSizeBytes,
+  logRetentionDays: loggingConfig.retentionDays,
   aiProvider: aiConfig.provider,
   aiModel: aiConfig.model,
   embeddingModel: embeddingConfig.model,

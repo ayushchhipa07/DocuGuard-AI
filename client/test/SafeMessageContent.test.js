@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { URL } from 'node:url';
+import { extractLabeledFacts } from '../src/utils/messageFormatting.js';
 
 const componentUrl = new URL('../src/components/SafeMessageContent.jsx', import.meta.url);
 
@@ -21,6 +22,27 @@ test('safe Markdown renderer recognizes headings, tables, and fenced code', asyn
   assert.match(source, /<table>/);
 });
 
+test('formats multi-field assistant prose as a readable label-value group', () => {
+  const formatted = extractLabeledFacts(
+    'Dipanshu’s tag name is **Tag 1**. Device information: **Processor: Intel Core i5; Installed RAM: 32 GB; SSD: 477 GB; System type: 64-bit.**',
+  );
+
+  assert.equal(formatted.intro, 'Dipanshu’s tag name is **Tag 1**. Device information:');
+  assert.deepEqual(formatted.facts, [
+    { label: 'Processor', value: 'Intel Core i5' },
+    { label: 'Installed RAM', value: '32 GB' },
+    { label: 'SSD', value: '477 GB' },
+    { label: 'System type', value: '64-bit.' },
+  ]);
+});
+
+test('does not reinterpret ordinary semicolon-separated prose as structured facts', () => {
+  assert.equal(
+    extractLabeledFacts('The first statement is supported; the second adds context; the third concludes.'),
+    null,
+  );
+});
+
 test('chat shows source filenames only when multiple documents are ready', async () => {
   const chatSource = await readFile(new URL('../src/components/ChatPanel.jsx', import.meta.url), 'utf8');
   assert.match(chatSource, /message\.grounded && readyDocumentCount > 1/);
@@ -34,13 +56,13 @@ test('assistant answers expose a per-message copy action', async () => {
   assert.match(chatSource, /copiedMessageId === message\.id/);
 });
 
-test('workspace exposes only Ask and Insights document tools', async () => {
+test('workspace exposes Ask, Insights, Structured data, and Compare document tools', async () => {
   const pageSource = await readFile(new URL('../src/pages/DocumentAssistantPage.jsx', import.meta.url), 'utf8');
   assert.match(pageSource, />Ask<\/button>/);
   assert.match(pageSource, />Insights<\/button>/);
-  assert.doesNotMatch(pageSource, />Structured data<\/button>/);
-  assert.doesNotMatch(pageSource, />Compare<\/button>/);
-  assert.doesNotMatch(pageSource, /DocumentComparisonPanel|StructuredDataPanel/);
+  assert.match(pageSource, />Structured data<\/button>/);
+  assert.match(pageSource, />Compare<\/button>/);
+  assert.match(pageSource, /DocumentComparisonPanel|StructuredDataPanel/);
 });
 
 test('insights uses explicit per-document selection with a visible time estimate', async () => {

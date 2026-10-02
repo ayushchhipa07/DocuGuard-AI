@@ -3,8 +3,9 @@ import { extractClaimValues } from './answerValidationService.js';
 import { extractStructuredDataBatch, synthesizeStructuredExtractions } from './aiService.js';
 import { createInsightBatches } from './documentInsightService.js';
 import { normalizeQuestion, tokenizeForRetrieval } from './questionNormalizer.js';
+import { sourceFromChunk } from './sourceMetadata.js';
 
-export const STRUCTURED_EXTRACTION_VERSION = '1';
+export const STRUCTURED_EXTRACTION_VERSION = '2';
 export const STRUCTURED_EXTRACTION_ERROR_CODES = Object.freeze({
   EMPTY_DOCUMENT: 'EXTRACTION_EMPTY_DOCUMENT', MALFORMED_OUTPUT: 'EXTRACTION_MALFORMED_OUTPUT',
   SOURCE_MISMATCH: 'EXTRACTION_SOURCE_MISMATCH', UNSUPPORTED_VALUE: 'EXTRACTION_UNSUPPORTED_VALUE',
@@ -19,11 +20,90 @@ const compact = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 const keyFor = (value) => normalizeQuestion(value);
 const normalizeExact = (value) => value.replace(/[.;:]+$/u, '');
 
+function spreadsheetChunkFor(document, sheetName, row) {
+  return document.chunks.find((chunk) => (
+    (chunk.sheetName || chunk.source?.sheetName) === sheetName
+    && (chunk.source?.rowStart ?? chunk.rowStart ?? 0) <= row
+    && (chunk.source?.rowEnd ?? chunk.rowEnd ?? Infinity) >= row
+  )) || document.chunks.find((chunk) => (chunk.sheetName || chunk.source?.sheetName) === sheetName);
+}
+
+function spreadsheetCellSource(document, sheetName, cell) {
+  const chunk = spreadsheetChunkFor(document, sheetName, cell.row);
+  if (!chunk) return null;
+  return {
+    ...sourceFromChunk(chunk, document),
+    sheetName,
+    rowStart: cell.row,
+    rowEnd: cell.row,
+    columnStart: cell.columnName,
+    columnEnd: cell.columnName,
+    range: cell.address,
+    excerpt: `${cell.address}: ${cell.displayValue}`,
+  };
+}
+
+function spreadsheetFieldType(type) {
+  return FIELD_TYPES.has(type) ? type : 'unknown';
+}
+
+export function extractSpreadsheetRecords(document, config = structuredExtractionConfig) {
+  let emittedRecords = 0;
+  let availableRecords = 0;
+  const categories = [];
+
+  for (const sheet of document.spreadsheet?.sheets || []) {
+    const records = [];
+    for (const region of sheet.regions || []) {
+      const headers = new Map(region.headers.map((header) => [header.column, header.value]));
+      for (const row of region.rows || []) {
+        availableRecords += 1;
+        if (emittedRecords >= config.maxSpreadsheetRecords) continue;
+        const fields = row.cells.flatMap((cell) => {
+          const value = compact(cell.displayValue);
+          if (!value) return [];
+          const source = spreadsheetCellSource(document, sheet.name, cell);
+          return [{
+            name: headers.get(cell.column) || `Column ${cell.columnName}`,
+            type: spreadsheetFieldType(cell.valueType),
+            value,
+            rawValue: cell.rawValue,
+            ...(cell.formula ? { formula: cell.formula } : {}),
+            status: 'verified',
+            sources: source ? [source] : [],
+          }];
+        });
+        if (fields.length) {
+          records.push({ rowNumber: row.row, region: region.range, fields });
+          emittedRecords += 1;
+        }
+      }
+    }
+    categories.push({ name: sheet.name, fields: [], records });
+  }
+
+  return {
+    version: STRUCTURED_EXTRACTION_VERSION,
+    documentId: document.documentId,
+    documentHash: document.documentId,
+    generatedAt: new Date().toISOString(),
+    categories,
+    metadata: {
+      model: 'deterministic-spreadsheet-extraction',
+      chunksProcessed: document.chunks.length,
+      records: emittedRecords,
+      availableRecords,
+      truncated: emittedRecords < availableRecords,
+      batches: 0,
+      llmCalls: 0,
+      approximateInputTokens: 0,
+      approximateOutputTokens: 0,
+    },
+  };
+}
+
 function toSource(chunk) {
-  return { documentId: chunk.documentId, chunkId: chunk.chunkId,
-    filename: chunk.filename || 'Uploaded document', page: chunk.source?.page ?? null,
-    heading: chunk.heading || null, section: chunk.section || null,
-    subsection: chunk.subsection || null, excerpt: compact(chunk.text).slice(0, 320) };
+  return sourceFromChunk(chunk);
 }
 
 function validateValueSupport(value, citedChunks) {
@@ -105,6 +185,9 @@ export function createStructuredExtractionService({ extractBatch = extractStruct
     if (!document?.documentId || !Array.isArray(document.chunks) || !document.chunks.length
       || !document.chunks.some((chunk) => compact(chunk.text))) {
       throw new StructuredExtractionError(STRUCTURED_EXTRACTION_ERROR_CODES.EMPTY_DOCUMENT, 'The document has no extractable text');
+    }
+    if (document.spreadsheet?.sheets?.length) {
+      return extractSpreadsheetRecords(document, config);
     }
     const batches = createInsightBatches(document.chunks, config);
     const results = []; let inputTokens = 0; let outputTokens = 0;

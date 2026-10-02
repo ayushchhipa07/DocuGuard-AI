@@ -21,6 +21,7 @@ export function DocumentSidebar({
   documents,
   activeDocumentId,
   error,
+  onDismissError,
   onSelect,
   onRemove,
   onUpload,
@@ -40,7 +41,18 @@ export function DocumentSidebar({
         <span aria-hidden="true">＋</span> Add documents
       </DocumentPicker>
 
-      {error ? <div className="sidebar-error" role="alert">{error}</div> : null}
+      {error ? (
+        <div className="sidebar-error" role="alert" aria-atomic="true">
+          <span>{error}</span>
+          <button
+            className="sidebar-error__dismiss"
+            type="button"
+            onClick={onDismissError}
+            aria-label="Dismiss upload error"
+            title="Dismiss"
+          >×</button>
+        </div>
+      ) : null}
 
       <div className="document-list">
         {documents.map((document) => (
@@ -64,7 +76,9 @@ export function DocumentSidebar({
                   {document.format?.toUpperCase()} · {formatFileSize(document.size)}
                   {document.status === 'ready' && document.pageCount
                     ? ` · ${document.pageCount} ${document.pageCount === 1 ? 'page' : 'pages'}`
-                    : ''}
+                    : document.status === 'ready' && document.sheetCount
+                      ? ` · ${document.sheetCount} ${document.sheetCount === 1 ? 'sheet' : 'sheets'}`
+                      : ''}
                 </span>
                 <span className={`status-label status-label--${document.status}`}>
                   <i aria-hidden="true" />{statusLabels[document.status]}

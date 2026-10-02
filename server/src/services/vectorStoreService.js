@@ -296,6 +296,23 @@ export function createVectorStoreService({
       if (typeof chunk.blockType === 'string' && chunk.blockType.trim()) {
         payload.blockType = chunk.blockType.trim();
       }
+      const sheetName = chunk.sheetName || chunk.source?.sheetName;
+      if (typeof sheetName === 'string' && sheetName.trim()) {
+        payload.sheetName = sheetName.trim();
+      }
+      for (const field of ['rowStart', 'rowEnd']) {
+        const value = chunk[field] ?? chunk.source?.[field];
+        if (Number.isInteger(value) && value > 0) payload[field] = value;
+      }
+      for (const field of ['columnStart', 'columnEnd', 'regionId']) {
+        const value = chunk[field] ?? chunk.source?.[field];
+        if (typeof value === 'string' && value.trim()) payload[field] = value.trim();
+      }
+      const headers = (chunk.headers || chunk.source?.headers || [])
+        .map((header) => typeof header === 'string' ? header : header?.value)
+        .filter((header) => typeof header === 'string' && header.trim())
+        .map((header) => header.trim());
+      if (headers.length) payload.headers = headers;
       if (Number.isInteger(chunk.approximateTokens) && chunk.approximateTokens >= 0) {
         payload.tokenCount = chunk.approximateTokens;
       }
@@ -449,6 +466,15 @@ export function createVectorStoreService({
           page: Number.isInteger(payload.page) && payload.page > 0
             ? payload.page
             : null,
+          ...(typeof payload.sheetName === 'string' ? {
+            sheetName: payload.sheetName,
+            rowStart: Number.isInteger(payload.rowStart) ? payload.rowStart : null,
+            rowEnd: Number.isInteger(payload.rowEnd) ? payload.rowEnd : null,
+            columnStart: typeof payload.columnStart === 'string' ? payload.columnStart : null,
+            columnEnd: typeof payload.columnEnd === 'string' ? payload.columnEnd : null,
+            regionId: typeof payload.regionId === 'string' ? payload.regionId : null,
+            headers: Array.isArray(payload.headers) ? payload.headers : [],
+          } : {}),
         },
       };
       if (typeof payload.section === 'string' && payload.section.trim()) {
@@ -461,6 +487,15 @@ export function createVectorStoreService({
         if (typeof payload[field] === 'string' && payload[field].trim()) {
           chunk[field] = payload[field].trim();
         }
+      }
+      if (typeof payload.sheetName === 'string' && payload.sheetName.trim()) {
+        chunk.sheetName = payload.sheetName.trim();
+        chunk.rowStart = Number.isInteger(payload.rowStart) ? payload.rowStart : null;
+        chunk.rowEnd = Number.isInteger(payload.rowEnd) ? payload.rowEnd : null;
+        chunk.columnStart = typeof payload.columnStart === 'string' ? payload.columnStart : null;
+        chunk.columnEnd = typeof payload.columnEnd === 'string' ? payload.columnEnd : null;
+        chunk.regionId = typeof payload.regionId === 'string' ? payload.regionId : null;
+        chunk.headers = Array.isArray(payload.headers) ? payload.headers : [];
       }
       if (Number.isInteger(payload.tokenCount) && payload.tokenCount >= 0) {
         chunk.approximateTokens = payload.tokenCount;

@@ -63,3 +63,30 @@ export async function generateDocumentInsights(documentId, { signal } = {}) {
   return data.insights;
 }
 
+export async function extractStructuredData(documentId, { signal } = {}) {
+  const data = await apiRequest(`/api/documents/${encodeURIComponent(documentId)}/extract`, {
+    method: 'POST', signal,
+  });
+  return { ...data.extraction, cached: Boolean(data.cached) };
+}
+
+export async function compareDocuments(documentAId, documentBId, { signal } = {}) {
+  const data = await apiRequest('/api/documents/compare', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ documentAId, documentBId }),
+    signal,
+  });
+  return { ...data.comparison, cached: Boolean(data.cached) };
+}
+
+export async function analyzeDocumentChanges(documentAId, documentBId, { signal } = {}) {
+  const data = await apiRequest('/api/documents/compare/impact', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ documentAId, documentBId }),
+    signal,
+  });
+  return { ...data.impactAnalysis, cached: Boolean(data.cached) };
+}
+

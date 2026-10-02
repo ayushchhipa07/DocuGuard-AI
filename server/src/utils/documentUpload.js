@@ -1,17 +1,14 @@
 import path from 'node:path';
 import multer from 'multer';
 import { documentConfig } from '../config/env.js';
+import {
+  SUPPORTED_DOCUMENT_LABEL,
+  SUPPORTED_DOCUMENT_TYPES,
+  normalizedMimeType,
+} from '../services/documentFormats.js';
 
 export const MAX_DOCUMENT_SIZE_BYTES =
   documentConfig.maxFileSizeMb * 1024 * 1024;
-
-const supportedTypes = new Map([
-  ['.pdf', 'application/pdf'],
-  [
-    '.docx',
-    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-  ],
-]);
 
 export class DocumentUploadError extends Error {
   constructor(message) {
@@ -22,12 +19,12 @@ export class DocumentUploadError extends Error {
 
 function acceptSupportedDocument(_request, file, callback) {
   const extension = path.extname(file.originalname).toLowerCase();
-  const expectedMimeType = supportedTypes.get(extension);
+  const expectedMimeTypes = SUPPORTED_DOCUMENT_TYPES.get(extension);
 
-  if (!expectedMimeType || file.mimetype !== expectedMimeType) {
+  if (!expectedMimeTypes?.has(normalizedMimeType(file.mimetype))) {
     callback(
       new DocumentUploadError(
-        'Only PDF and DOCX files with matching file types are accepted',
+        `Only ${SUPPORTED_DOCUMENT_LABEL} files with matching file types are accepted`,
       ),
     );
     return;
@@ -75,7 +72,7 @@ export function handleDocumentUploadError(error, _request, response, next) {
         success: false,
         code: 'INVALID_UPLOAD',
         message:
-          'Upload exactly one PDF or DOCX using the form field named file',
+          `Upload exactly one ${SUPPORTED_DOCUMENT_LABEL} file using the form field named file`,
       });
     }
 
