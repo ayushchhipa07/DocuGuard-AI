@@ -1,8 +1,55 @@
 # DocuGuard AI
 
-DocuGuard AI is a full-stack document question-answering foundation with a
-React workspace, an Express API, PDF/DOCX/XLSX/XLS/XLSM extraction, hybrid retrieval,
-server-side OpenAI integration, and Qdrant vector storage.
+Document intelligence and retrieval-augmented generation (RAG), with a React
+workspace, Node.js/Express route and controller modules, PDF/DOCX/spreadsheet
+processing, hybrid retrieval, and Qdrant integration.
+
+> **Public-source status:** This is an ongoing project with a partial public
+> implementation. `server/src/app.js` and `server/src/services/aiService.js`
+> intentionally omit their implementations. The public checkout cannot start the
+> complete API or reproduce end-to-end AI behavior. The run commands and full
+> request flows below describe the complete application design and require those
+> privately maintained modules. No public live demo has been verified.
+
+## What the public source demonstrates
+
+| Area | Source available for review |
+| --- | --- |
+| Workspace | React upload, chat, Insights, Structured data and Compare interfaces; SSE client and cancellation handling |
+| Ingestion | PDF, DOCX, XLSX, XLS and XLSM parsers; normalization, structure detection and chunking |
+| Retrieval | OpenAI embedding client, Qdrant integration, lexical candidates, semantic candidate merging and deterministic reranking |
+| Evidence | Context bounds, citation metadata, answer-value validation and grounding utilities |
+| Document tools | Insights, extraction, comparison and impact-analysis modules and route declarations; provider-dependent paths require the withheld AI service |
+| Evaluation | Dataset hashing, immutable local JSON persistence, baseline/current report comparison and test fixtures |
+
+This is evidence of implemented modules, not a claim that all features can be run
+from this public snapshot. See [architecture and public-source boundaries](docs/architecture.md).
+
+## Reproducible public checks
+
+With Node.js 24, these checks need no package installation, API keys, or live services:
+
+```sh
+npm run test --workspace=client
+node --test server/test/answerValidationService.test.js server/test/ragEvaluationDatasetService.test.js
+```
+
+On 4 December 2026, these commands passed 20 client tests and 10 focused backend
+utility tests. Several client tests inspect source structure; these results do not
+establish browser accessibility or full application correctness. Full backend tests,
+lint and builds were not executed in that audit. The source-check workflow covers
+only dependency-free tests and JavaScript syntax; it is not a deployment gate.
+
+## Project structure
+
+```text
+client/src/       React components, workspace state, API clients and rendering utilities
+client/test/      Client utility and source-contract tests
+server/src/      Controllers, parsers, retrieval, evaluation and document services
+server/test/     Unit and route tests, including tests requiring withheld modules
+server/scripts/  Evaluation and reindex commands; some use paid/live services
+docs/            Architecture and technical reference material
+```
 
 Document chunks are embedded once during ingestion and stored in Qdrant. Each
 question is embedded once and searched only against the selected document IDs;
@@ -37,7 +84,10 @@ backend's in-memory repository and is also removed when the UI resets it.
 - npm 10 or newer
 - Qdrant reachable from the backend (local server or Qdrant Cloud)
 
-## Install and run
+## Install and run the complete application
+
+**These instructions require the privately maintained API bootstrap and AI service.
+Installing dependencies alone does not make the public checkout runnable.**
 
 From the repository root:
 

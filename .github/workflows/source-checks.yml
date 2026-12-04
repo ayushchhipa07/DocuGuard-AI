@@ -1,0 +1,25 @@
+name: Public source checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-free-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Show preinstalled Node runtime
+        run: node --version
+      - name: Check JavaScript syntax
+        run: git ls-files -z '*.js' '*.mjs' | xargs -0 -r -n1 node --check
+      - name: Test public client utilities and source contracts
+        run: npm run test --workspace=client
+      - name: Test evidence validation and evaluation persistence
+        run: node --test server/test/answerValidationService.test.js server/test/ragEvaluationDatasetService.test.js
